@@ -20,6 +20,11 @@
         <vm:MainViewModel />
     </Window.DataContext>
 
+    <Window.InputBindings>
+        <KeyBinding Key="Space" Command="{Binding TogglePauseCommand}" />
+        <KeyBinding Key="S" Modifiers="Control" Command="{Binding StopOrganizeCommand}" />
+    </Window.InputBindings>
+
     <Window.Resources>
         <converters:ProgressToWidthConverter x:Key="ProgressToWidthConverter" />
         <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter" />
@@ -314,7 +319,8 @@
                         <Button Width="40"
                                 Height="40"
                                 Background="Transparent"
-                                BorderThickness="0">
+                                BorderThickness="0"
+                                Focusable="False">
                             <svgc:SvgViewbox Source="/Assets/SVG/dark-mode.svg"
                                              Width="16"
                                              Height="16" />
@@ -323,7 +329,8 @@
                                 Height="40"
                                 Background="Transparent"
                                 BorderThickness="0"
-                                Click="Minimize_Click">
+                                Click="Minimize_Click"
+                                Focusable="False">
                             <svgc:SvgViewbox Source="/Assets/SVG/minimize.svg"
                                              Width="16"
                                              Height="16" />
@@ -333,7 +340,8 @@
                                 Height="40"
                                 Background="Transparent"
                                 BorderThickness="0"
-                                Click="MaximizeRestore_Click">
+                                Click="MaximizeRestore_Click"
+                                Focusable="False">
                             <svgc:SvgViewbox Source="/Assets/SVG/maximize.svg"
                                              Width="16"
                                              Height="16" />
@@ -343,7 +351,8 @@
                                 Height="40"
                                 Background="Transparent"
                                 BorderThickness="0"
-                                Click="OptionsButton_Click">
+                                Click="OptionsButton_Click"
+                                Focusable="False">
                             <svgc:SvgViewbox Source="/Assets/SVG/more.svg"
                                              Width="16"
                                              Height="16" />

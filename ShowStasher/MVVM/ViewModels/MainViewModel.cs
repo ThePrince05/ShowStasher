@@ -183,23 +183,7 @@ namespace ShowStasher.MVVM.ViewModels
             // 1. If already organizing, toggle Pause/Resume
             if (IsOrganizing)
             {
-                IsPaused = !IsPaused;
-                if (IsPaused)
-                {
-                    ActionButtonText = "RESUME TRANSFER";
-                    ActionButtonColor = (SolidColorBrush)new BrushConverter().ConvertFrom("#34D399"); // Green for resume
-                    ActionIconPath = "/Assets/SVG/play.svg";
-                    SetStatusMessage("Transfer paused...");
-                    Log("Organization paused.", AppLogLevel.Warning);
-                }
-                else
-                {
-                    ActionButtonText = "PAUSE TRANSFER";
-                    ActionButtonColor = (SolidColorBrush)new BrushConverter().ConvertFrom("#FFBE00"); // Yellow for pause
-                    ActionIconPath = "/Assets/SVG/pause.svg";
-                    SetStatusMessage("Organizing selected files...");
-                    Log("Organization resumed.", AppLogLevel.Action);
-                }
+                TogglePause();
                 return;
             }
 
@@ -301,6 +285,31 @@ namespace ShowStasher.MVVM.ViewModels
                 ActionIconPath = "/Assets/SVG/play.svg";
                 _cts?.Dispose();
                 _cts = null;
+            }
+        }
+
+        [RelayCommand]
+        private void TogglePause()
+        {
+            if (IsOrganizing)
+            {
+                IsPaused = !IsPaused;
+                if (IsPaused)
+                {
+                    ActionButtonText = "RESUME TRANSFER";
+                    ActionButtonColor = (SolidColorBrush)new BrushConverter().ConvertFrom("#34D399"); // Green for resume
+                    ActionIconPath = "/Assets/SVG/play.svg";
+                    SetStatusMessage("Transfer paused...");
+                    Log("Organization paused.", AppLogLevel.Warning);
+                }
+                else
+                {
+                    ActionButtonText = "PAUSE TRANSFER";
+                    ActionButtonColor = (SolidColorBrush)new BrushConverter().ConvertFrom("#FFBE00"); // Yellow for pause
+                    ActionIconPath = "/Assets/SVG/pause.svg";
+                    SetStatusMessage("Organizing selected files...");
+                    Log("Organization resumed.", AppLogLevel.Action);
+                }
             }
         }
 
