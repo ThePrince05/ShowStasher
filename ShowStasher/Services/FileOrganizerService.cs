@@ -1,10 +1,11 @@
-﻿using ShowStasher.MVVM.Models;
+using ShowStasher.MVVM.Models;
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using ShowStasher.Helpers;
 using System.Net.Http;
@@ -38,7 +39,8 @@ namespace ShowStasher.Services
              string destinationFolder,
              bool isOfflineMode,
              IProgress<int>? progress = null,
-             Func<Task>? pauseCheck = null)
+             Func<Task>? pauseCheck = null,
+             CancellationToken cancellationToken = default)
         {
             var selectedFiles = selectedItems
                 .SelectMany(item => GetAllFiles(item))
@@ -64,7 +66,9 @@ namespace ShowStasher.Services
             {
                 foreach (var file in selectedFiles)
                 {
-                    // 2. ADD the pause check right at the start of the loop
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    // 2. Check if the user paused the transfer before starting
                     if (pauseCheck != null)
                     {
                         await pauseCheck();
@@ -129,7 +133,11 @@ namespace ShowStasher.Services
                             _log($"Organizing movie: {metadata.Title}", AppLogLevel.Action);
                         }
 
-                        await MoveAndOrganizeAsync(file, metadata, destinationFolder, isOfflineMode, pauseCheck);
+                        await MoveAndOrganizeAsync(file, metadata, destinationFolder, isOfflineMode, pauseCheck, cancellationToken);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
                     }
                     catch (Exception ex)
                     {
@@ -142,7 +150,7 @@ namespace ShowStasher.Services
                         progress?.Report((int)progressOffset);
                     }
                 }
-            });
+            }, cancellationToken);
 
             _log("Organization complete.", AppLogLevel.Success);
         }
@@ -335,7 +343,7 @@ namespace ShowStasher.Services
 
 
 
-        private async Task MoveAndOrganizeAsync(string filePath, MediaMetadata metadata, string destinationRoot, bool isOfflineMode, Func<Task>? pauseCheck = null) 
+        private async Task MoveAndOrganizeAsync(string filePath, MediaMetadata metadata, string destinationRoot, bool isOfflineMode, Func<Task>? pauseCheck = null, CancellationToken cancellationToken = default) 
         { 
             // Removed debug log for organizing file using metadata
             string targetFolder = GetTargetFolder(destinationRoot, metadata, metadata.Type, isOfflineMode);
@@ -357,15 +365,34 @@ namespace ShowStasher.Services
             // Inside MoveAndOrganizeAsync: Find the block where the file is moved and update the method call
             if (!File.Exists(newFilePath))
             {
-                // Replace the standard File.Move with a chunked copy
-                await CopyFileWithPauseAsync(filePath, newFilePath, pauseCheck);
+                try
+                {
+                    // Replace the standard File.Move with a chunked copy
+                    await CopyFileWithPauseAsync(filePath, newFilePath, pauseCheck, cancellationToken);
 
-                // Once the copy is complete, delete the original file to simulate a "Move"
-                File.Delete(filePath);
+                    // Once the copy is complete, delete the original file to simulate a "Move"
+                    File.Delete(filePath);
 
-                _log($"Moved file:\nFROM: {filePath}\nTO:   {newFilePath}", AppLogLevel.Success);
+                    _log($"Moved file:\nFROM: {filePath}\nTO:   {newFilePath}", AppLogLevel.Success);
 
-                await LogFileMoveToHistoryAsync(filePath, newFilePath, metadata);
+                    await LogFileMoveToHistoryAsync(filePath, newFilePath, metadata);
+                }
+                catch (OperationCanceledException)
+                {
+                    // Clean up partially written file
+                    if (File.Exists(newFilePath))
+                    {
+                        try
+                        {
+                            File.Delete(newFilePath);
+                        }
+                        catch (Exception cleanupEx)
+                        {
+                            _log($"Failed to clean up incomplete file '{newFilePath}': {cleanupEx.Message}", AppLogLevel.Error);
+                        }
+                    }
+                    throw;
+                }
             }
             else
             {
@@ -376,7 +403,7 @@ namespace ShowStasher.Services
             await SavePosterAsync(metadataRootFolder, metadata, isOfflineMode);
         }
 
-        private async Task CopyFileWithPauseAsync(string source, string destination, Func<Task>? pauseCheck)
+        private async Task CopyFileWithPauseAsync(string source, string destination, Func<Task>? pauseCheck, CancellationToken cancellationToken)
         {
             const int bufferSize = 81920; // 80 KB chunks
             using FileStream sourceStream = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize, true);
@@ -385,15 +412,17 @@ namespace ShowStasher.Services
             byte[] buffer = new byte[bufferSize];
             int bytesRead;
 
-            while ((bytesRead = await sourceStream.ReadAsync(buffer, 0, buffer.Length)) > 0)
+            while ((bytesRead = await sourceStream.ReadAsync(buffer, 0, buffer.Length, cancellationToken)) > 0)
             {
+                cancellationToken.ThrowIfCancellationRequested();
+
                 // 🌟 Check if the user paused the transfer before writing the next chunk
                 if (pauseCheck != null)
                 {
                     await pauseCheck();
                 }
 
-                await destinationStream.WriteAsync(buffer, 0, bytesRead);
+                await destinationStream.WriteAsync(buffer, 0, bytesRead, cancellationToken);
             }
         }
 

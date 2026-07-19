@@ -54,7 +54,26 @@ namespace ShowStasher.Helpers
             "HDR", "HDR10", "HDR10+", "SDR", "DV", "DoVi", "DolbyVision",
 
             // Language Markers
-            "H", "English", "AMZN", "GERMAN"
+            "H", "English", "AMZN", "GERMAN","SPANISH",
+            "Spanish",
+            "French",
+            "German",
+            "Italian",
+            "Portuguese",
+            "Russian",
+            "Chinese",
+            "Japanese",
+            "Korean",
+            "Hindi",
+            "Arabic",
+            "Bengali",
+            "Turkish",
+            "Dutch",
+            "Polish",
+            "Swedish",
+            "Vietnamese",
+            "Indonesian",
+            "Thai"
 
         };
 

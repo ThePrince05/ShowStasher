@@ -1,4 +1,4 @@
-﻿using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ShowStasher.MVVM.Models;
 using ShowStasher.MVVM.Views;
@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Configuration;
 using System.Linq;
+using System.Threading;
 using System.Windows;
 using System.Text;
 using System.Threading.Tasks;
@@ -27,6 +28,7 @@ namespace ShowStasher.MVVM.ViewModels
     {
         private FileOrganizerService _fileOrganizerService;
         private readonly SqliteDbService _dbService;
+        private CancellationTokenSource? _cts;
 
         [ObservableProperty] private string sourcePath;
         [ObservableProperty] private string destinationPath;
@@ -269,12 +271,19 @@ namespace ShowStasher.MVVM.ViewModels
                 ActionButtonColor = (SolidColorBrush)new BrushConverter().ConvertFrom("#EAB308"); // Yellow
                 ActionIconPath = "/Assets/SVG/pause.svg";
 
+                _cts = new CancellationTokenSource();
+
                 // Pass the CheckPauseAsync method into the service
                 await _fileOrganizerService.OrganizeFilesAsync(
-                    selectedFilesToOrganize, DestinationPath, IsOfflineMode, progressReporter, CheckPauseAsync);
+                    selectedFilesToOrganize, DestinationPath, IsOfflineMode, progressReporter, CheckPauseAsync, _cts.Token);
 
                 SetStatusMessage("Done!");
                 Log("Finished organizing selected files.", AppLogLevel.Success);
+            }
+            catch (OperationCanceledException)
+            {
+                SetStatusMessage("Organization stopped.");
+                Log("Organization stopped by user.", AppLogLevel.Warning);
             }
             catch (Exception ex)
             {
@@ -290,6 +299,19 @@ namespace ShowStasher.MVVM.ViewModels
                 ActionButtonText = "ORGANIZE FILES";
                 ActionButtonColor = (SolidColorBrush)new BrushConverter().ConvertFrom("#FF3B82F6"); // Default Blue
                 ActionIconPath = "/Assets/SVG/play.svg";
+                _cts?.Dispose();
+                _cts = null;
+            }
+        }
+
+        [RelayCommand]
+        private void StopOrganize()
+        {
+            if (IsOrganizing && _cts != null)
+            {
+                _cts.Cancel();
+                Log("Stopping organization session...", AppLogLevel.Warning);
+                SetStatusMessage("Stopping transfer...");
             }
         }
 

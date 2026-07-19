@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -21,6 +21,8 @@
     <None Remove="Assets\SVG\minimize.svg" />
     <None Remove="Assets\SVG\more.svg" />
     <None Remove="Assets\SVG\play.svg" />
+    <None Remove="Assets\SVG\pause.svg" />
+    <None Remove="Assets\SVG\stop.svg" />
   </ItemGroup>
 
   <ItemGroup>
@@ -56,6 +58,12 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Resource>
     <Resource Include="Assets\SVG\play.svg">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Resource>
+    <Resource Include="Assets\SVG\pause.svg">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Resource>
+    <Resource Include="Assets\SVG\stop.svg">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Resource>
   </ItemGroup>
