@@ -650,102 +650,104 @@ namespace ShowStasher.Services
 
 
         private void AddFileToPreviewTree(
-        ObservableCollection<PreviewItem> rootItems,
-        string[] pathParts,
-        string? sourceFile,
-        string? renamedFilename = null)
+            ObservableCollection<PreviewItem> rootItems,
+            string[] pathParts,
+            string? sourceFile,
+            string? renamedFilename = null)
+        {
+            var current = rootItems;
+            PreviewItem? currentParent = null;
+            var accumulatedPathSegments = new List<string>();
+
+            for (int i = 0; i < pathParts.Length; i++)
             {
-                var current = rootItems;
-                var accumulatedPathSegments = new List<string>();
+                bool isLast = (i == pathParts.Length - 1);
+                string rawPart = pathParts[i];
 
-                for (int i = 0; i < pathParts.Length; i++)
+                string nodeName;
+                string folderOrFileForPath;
+
+                if (isLast)
                 {
-                    bool isLast = (i == pathParts.Length - 1);
-                    string rawPart = pathParts[i];
+                    if (sourceFile != null)
+                    {
+                        string originalName = Path.GetFileNameWithoutExtension(sourceFile);
+                        string extension = Path.GetExtension(sourceFile);
+                        string displayRenamedBase = renamedFilename ?? originalName;
+                        nodeName = $"{originalName} → {displayRenamedBase}";
+                        folderOrFileForPath = displayRenamedBase + extension;
+                    }
+                    else
+                    {
+                        nodeName = rawPart;
+                        folderOrFileForPath = rawPart;
+                    }
+                }
+                else
+                {
+                    string folderName = ToTitleCase(rawPart);
+                    nodeName = folderName;
+                    folderOrFileForPath = folderName;
+                }
 
-                    string nodeName;
-                    string folderOrFileForPath;
+                accumulatedPathSegments.Add(folderOrFileForPath);
+                string destinationPath = Path.Combine(accumulatedPathSegments.ToArray());
+
+                var existing = current.FirstOrDefault(p =>
+                    string.Equals(p.Name, nodeName, StringComparison.OrdinalIgnoreCase)
+                    && p.IsFile == isLast);
+
+                bool shouldShowCheckbox = (i >= 3) && (!isLast || sourceFile != null);
+
+                if (existing == null)
+                {
+                    existing = new PreviewItem
+                    {
+                        Name = nodeName,
+                        OriginalName = isLast && sourceFile != null
+                                       ? Path.GetFileNameWithoutExtension(sourceFile)
+                                       : null,
+                        RenamedName = isLast && sourceFile != null
+                                      ? (renamedFilename ?? Path.GetFileNameWithoutExtension(sourceFile))
+                                      : null,
+                        IsFile = isLast,
+                        IsFolder = !isLast,
+                        SourcePath = isLast ? sourceFile : null,
+                        DestinationPath = destinationPath,
+                        Children = new ObservableCollection<PreviewItem>(),
+                        ShowCheckbox = shouldShowCheckbox,
+                        IsChecked = true,
+                        Parent = currentParent
+                    };
+                    current.Add(existing);
+                }
+                else
+                {
+                    // Update flags/properties in case reused. Also update ShowCheckbox each time.
+                    existing.IsFile = isLast;
+                    existing.IsFolder = !isLast;
+                    existing.DestinationPath = destinationPath;
+                    existing.Parent = currentParent;
+
+                    existing.ShowCheckbox = shouldShowCheckbox;
 
                     if (isLast)
                     {
-                        if (sourceFile != null)
-                        {
-                            string originalName = Path.GetFileNameWithoutExtension(sourceFile);
-                            string extension = Path.GetExtension(sourceFile);
-                            string displayRenamedBase = renamedFilename ?? originalName;
-                            nodeName = $"{originalName} → {displayRenamedBase}";
-                            folderOrFileForPath = displayRenamedBase + extension;
-                        }
-                        else
-                        {
-                            nodeName = rawPart;
-                            folderOrFileForPath = rawPart;
-                        }
+                        existing.SourcePath = sourceFile;
+                        existing.OriginalName = Path.GetFileNameWithoutExtension(sourceFile!);
+                        existing.RenamedName = renamedFilename ?? Path.GetFileNameWithoutExtension(sourceFile!);
                     }
                     else
                     {
-                        string folderName = ToTitleCase(rawPart);
-                        nodeName = folderName;
-                        folderOrFileForPath = folderName;
+                        existing.OriginalName = null;
+                        existing.RenamedName = null;
+                        existing.SourcePath = null;
                     }
-
-                    accumulatedPathSegments.Add(folderOrFileForPath);
-                    string destinationPath = Path.Combine(accumulatedPathSegments.ToArray());
-
-                    var existing = current.FirstOrDefault(p =>
-                        string.Equals(p.Name, nodeName, StringComparison.OrdinalIgnoreCase)
-                        && p.IsFile == isLast);
-
-                    bool shouldShowCheckbox = (!isLast && i == 3);
-                    // i==3 and not last: the folder node at depth 3: e.g., "Sinners" or "Yaiba Samurai Legend"
-
-                    if (existing == null)
-                    {
-                        existing = new PreviewItem
-                        {
-                            Name = nodeName,
-                            OriginalName = isLast && sourceFile != null
-                                           ? Path.GetFileNameWithoutExtension(sourceFile)
-                                           : null,
-                            RenamedName = isLast && sourceFile != null
-                                          ? (renamedFilename ?? Path.GetFileNameWithoutExtension(sourceFile))
-                                          : null,
-                            IsFile = isLast,
-                            IsFolder = !isLast,
-                            SourcePath = isLast ? sourceFile : null,
-                            DestinationPath = destinationPath,
-                            Children = new ObservableCollection<PreviewItem>(),
-                            ShowCheckbox = shouldShowCheckbox,
-                            IsChecked = true  // default; user can uncheck later
-                        };
-                        current.Add(existing);
-                    }
-                    else
-                    {
-                        // Update flags/properties in case reused. Also update ShowCheckbox each time.
-                        existing.IsFile = isLast;
-                        existing.IsFolder = !isLast;
-                        existing.DestinationPath = destinationPath;
-
-                        existing.ShowCheckbox = shouldShowCheckbox;
-
-                        if (isLast)
-                        {
-                            existing.SourcePath = sourceFile;
-                            existing.OriginalName = Path.GetFileNameWithoutExtension(sourceFile!);
-                            existing.RenamedName = renamedFilename ?? Path.GetFileNameWithoutExtension(sourceFile!);
-                            // Often for files we do not show checkbox, but ShowCheckbox is false for isLast anyway
-                        }
-                        else
-                        {
-                            existing.OriginalName = null;
-                            existing.RenamedName = null;
-                            existing.SourcePath = null;
-                        }
-                    }
-
-                    current = existing.Children;
                 }
+
+                currentParent = existing;
+                current = existing.Children;
+            }
         }
 
 

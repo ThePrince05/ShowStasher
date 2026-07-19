@@ -1,4 +1,4 @@
-﻿using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.ComponentModel;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -8,8 +8,6 @@ using System.Threading.Tasks;
 
 namespace ShowStasher.MVVM.Models
 {
-    using CommunityToolkit.Mvvm.ComponentModel;
-
     public partial class PreviewItem : ObservableObject
     {
         [ObservableProperty]
@@ -39,15 +37,30 @@ namespace ShowStasher.MVVM.Models
         [ObservableProperty]
         private bool showCheckbox;
 
+        [ObservableProperty]
+        private PreviewItem? parent;
+
         public ObservableCollection<PreviewItem> Children { get; set; } = new();
+
+        private bool _isUpdatingCheckedState;
 
         partial void OnIsCheckedChanged(bool value)
         {
-            // If this node shows a checkbox (series folder) and is a folder,
-            // propagate this checked state to all descendants.
-            if (ShowCheckbox && IsFolder)
+            if (_isUpdatingCheckedState) return;
+
+            _isUpdatingCheckedState = true;
+            try
             {
-                SetChildrenChecked(this, value);
+                if (IsFolder)
+                {
+                    SetChildrenChecked(this, value);
+                }
+
+                UpdateParentCheckedState(this);
+            }
+            finally
+            {
+                _isUpdatingCheckedState = false;
             }
         }
 
@@ -55,20 +68,39 @@ namespace ShowStasher.MVVM.Models
         {
             foreach (var child in node.Children)
             {
-                // Set child IsChecked regardless of its own ShowCheckbox,
-                // so that the filtering logic sees the correct state.
-                child.IsChecked = isCheckedValue;
-
-                // Recurse into grandchildren
-                if (child.Children.Count > 0)
+                child._isUpdatingCheckedState = true;
+                try
                 {
-                    SetChildrenChecked(child, isCheckedValue);
+                    child.IsChecked = isCheckedValue;
+                    if (child.Children.Count > 0)
+                    {
+                        SetChildrenChecked(child, isCheckedValue);
+                    }
+                }
+                finally
+                {
+                    child._isUpdatingCheckedState = false;
                 }
             }
         }
+
+        private void UpdateParentCheckedState(PreviewItem node)
+        {
+            var p = node.Parent;
+            if (p == null) return;
+
+            p._isUpdatingCheckedState = true;
+            try
+            {
+                bool allChecked = p.Children.All(c => c.IsChecked);
+                p.IsChecked = allChecked;
+            }
+            finally
+            {
+                p._isUpdatingCheckedState = false;
+            }
+
+            UpdateParentCheckedState(p);
+        }
     }
-
-
-
-
 }
