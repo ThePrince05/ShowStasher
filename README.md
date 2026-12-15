@@ -15,7 +15,32 @@ Whether you're tidying up a messy media folder or maintaining a pristine archive
 -	🪪 API Key Prompt – Handy dialog to securely enter and store your TMDb key
 -	🧪 Dry Run Preview – Visualize the folder layout before making any file changes
 -	🕘 History Viewer – Browse and delete logs of moved files
--	🎨 Polished UI – Metro-styled interface built with MahApps.Metro		
+-	🎨 Polished UI – Metro-styled interface built with MahApps.Metro
+
+## 📺 ShowStasher.Viewer (Netflix-style library browser)
+
+A companion WPF app in this solution (`ShowStasher.Viewer/`) for browsing the organised
+library — by default `E:\Movies` and `E:\TV Series` on the drive labelled **“Mr Legend”**
+(configurable in Settings). It reuses ShowStasher's filename parser, TMDb HTTP/throttle
+code and the shared `%APPDATA%\ShowStasher\Database.db` cache (including your TMDb key).
+
+- Netflix-style dark UI: hero banner, poster rails (Trending, Recommended, Top rated,
+  Recently added, Continue watching) and a filterable Movies / TV Series card grid
+- Detail page per title: backdrop, synopsis, genres, rating, cast, embedded YouTube
+  trailer (WebView2), season/episode list with TMDb episode titles, “More like this”
+- Play opens the file in your default player (e.g. VLC); the Viewer never moves files
+- **Trending & recommendations are filtered to titles actually on disk** — TMDb
+  suggestions are intersected with your scanned library before anything is shown
+- First run matches artwork/metadata from TMDb in the background (progress in the
+  status bar); unmatched titles can be fixed manually via “Find match…”
+
+Run it with:
+
+```powershell
+dotnet run --project ShowStasher.Viewer/ShowStasher.Viewer.csproj
+```
+
+See [`SCHEMA.md`](SCHEMA.md) for architecture, database schema and handover notes.
 
 ## 🛠️ Technologies Used
 -	C# (.NET 8)

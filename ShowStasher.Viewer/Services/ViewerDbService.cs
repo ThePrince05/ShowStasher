@@ -1,0 +1,357 @@
+using Microsoft.Data.Sqlite;
+using Newtonsoft.Json;
+using ShowStasher.Viewer.Helpers;
+using ShowStasher.Viewer.Models;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+
+namespace ShowStasher.Viewer.Services
+{
+    public sealed class LegacyMetadata
+    {
+        public string? Title { get; set; }
+        public int? Year { get; set; }
+        public string? Synopsis { get; set; }
+        public string? Cast { get; set; }
+        public int? Rating { get; set; }
+        public string? Pg { get; set; }
+        public string? PosterUrl { get; set; }
+    }
+
+    public sealed class MetadataMatchRecord
+    {
+        public string LookupKey { get; set; } = string.Empty;
+        public string MediaType { get; set; } = string.Empty; // lower-case organiser vocabulary
+        public int ProviderId { get; set; }
+        public string? Title { get; set; }
+        public int? Year { get; set; }
+    }
+
+    /// <summary>
+    /// Opens the SAME %APPDATA%\ShowStasher\Database.db as the organiser app.
+    /// Reuses MediaMetadataCache / Settings / MetadataMatches reads, and adds
+    /// DetailCache, LibraryIndex and PlaybackHistory (CREATE IF NOT EXISTS only).
+    /// See /SCHEMA.md §4. Never drops or alters organiser tables.
+    /// </summary>
+    public class ViewerDbService
+    {
+        private static readonly string AppDataFolder = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ShowStasher");
+        private static readonly string DbFile = Path.Combine(AppDataFolder, "Database.db");
+        private static readonly TimeSpan DetailCacheTtl = TimeSpan.FromDays(30);
+
+        private readonly string _connectionString;
+        private readonly Action<string, string> _log;
+
+        public ViewerDbService(Action<string, string> log)
+        {
+            _log = log;
+            Directory.CreateDirectory(AppDataFolder);
+            _connectionString = $"Data Source={DbFile}";
+
+            using var connection = new SqliteConnection(_connectionString);
+            connection.Open();
+            using var pragma = connection.CreateCommand();
+            pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;";
+            pragma.ExecuteNonQuery();
+
+            var cmd = connection.CreateCommand();
+            cmd.CommandText = @"
+            CREATE TABLE IF NOT EXISTS MediaMetadataCache (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT, LookupKey TEXT, Title TEXT NOT NULL,
+                Type TEXT NOT NULL, Year INTEGER, Synopsis TEXT, Cast TEXT, Rating INTEGER,
+                PG TEXT, PosterUrl TEXT, Season INTEGER, Episode INTEGER, EpisodeTitle TEXT,
+                UNIQUE(LookupKey, Type, Season, Episode));
+            CREATE TABLE IF NOT EXISTS History (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT, OriginalFileName TEXT NOT NULL,
+                NewFileName TEXT NOT NULL, SourcePath TEXT NOT NULL, DestinationPath TEXT NOT NULL,
+                MovedAt TEXT NOT NULL, LookupKey TEXT, Type TEXT, Season INTEGER, Episode INTEGER);
+            CREATE TABLE IF NOT EXISTS Settings (Key TEXT PRIMARY KEY, Value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS MetadataMatches (
+                LookupKey TEXT NOT NULL, MediaType TEXT NOT NULL, ProviderId INTEGER NOT NULL,
+                Title TEXT, Year INTEGER, UpdatedAt TEXT NOT NULL,
+                PRIMARY KEY (LookupKey, MediaType));
+
+            CREATE TABLE IF NOT EXISTS DetailCache (
+                TmdbId INTEGER NOT NULL, MediaType TEXT NOT NULL, Json TEXT NOT NULL,
+                FetchedAt TEXT NOT NULL, PRIMARY KEY (TmdbId, MediaType));
+            CREATE TABLE IF NOT EXISTS LibraryIndex (
+                FolderPath TEXT PRIMARY KEY, RootPath TEXT, LookupKey TEXT, Type TEXT,
+                Title TEXT, Year INTEGER, ScannedAt TEXT);
+            CREATE TABLE IF NOT EXISTS PlaybackHistory (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT, FolderPath TEXT NOT NULL,
+                FilePath TEXT NOT NULL, PlayedAt TEXT NOT NULL);
+            ";
+            cmd.ExecuteNonQuery();
+        }
+
+        private SqliteConnection OpenConnection()
+        {
+            var connection = new SqliteConnection(_connectionString);
+            connection.Open();
+            return connection;
+        }
+
+        // ---------------- Settings (shared table) ----------------
+        public async Task<string?> GetSettingAsync(string key)
+        {
+            try
+            {
+                using var connection = OpenConnection();
+                var command = connection.CreateCommand();
+                command.CommandText = "SELECT Value FROM Settings WHERE Key = @key";
+                command.Parameters.AddWithValue("@key", key);
+                var result = await command.ExecuteScalarAsync();
+                return result?.ToString();
+            }
+            catch (Exception ex) { _log($"DB read setting '{key}' failed: {ex.Message}", "ERROR"); return null; }
+        }
+
+        public async Task SaveSettingAsync(string key, string value)
+        {
+            try
+            {
+                using var connection = OpenConnection();
+                var command = connection.CreateCommand();
+                command.CommandText = @"
+                    INSERT INTO Settings (Key, Value) VALUES (@key, @value)
+                    ON CONFLICT(Key) DO UPDATE SET Value = excluded.Value;";
+                command.Parameters.AddWithValue("@key", key);
+                command.Parameters.AddWithValue("@value", value);
+                await command.ExecuteNonQueryAsync();
+            }
+            catch (Exception ex) { _log($"DB save setting '{key}' failed: {ex.Message}", "ERROR"); }
+        }
+
+        // ---------------- Legacy organiser cache (read-only reuse) ----------------
+        public async Task<LegacyMetadata?> GetLegacyMetadataAsync(string lookupKey, string type)
+        {
+            try
+            {
+                string key = TitleNormalizer.Normalize(lookupKey);
+                string t = (type ?? string.Empty).Trim().ToLowerInvariant();
+                using var connection = OpenConnection();
+                var command = connection.CreateCommand();
+                command.CommandText = @"
+                    SELECT Title, Year, Synopsis, [Cast], Rating, PG, PosterUrl
+                    FROM MediaMetadataCache
+                    WHERE LookupKey = @key AND Type = @type
+                    ORDER BY (PosterUrl IS NOT NULL AND PosterUrl <> '') DESC, Id DESC
+                    LIMIT 1";
+                command.Parameters.AddWithValue("@key", key);
+                command.Parameters.AddWithValue("@type", t);
+                using var reader = await command.ExecuteReaderAsync();
+                if (!await reader.ReadAsync()) return null;
+                return new LegacyMetadata
+                {
+                    Title = reader.IsDBNull(0) ? null : reader.GetString(0),
+                    Year = reader.IsDBNull(1) ? null : reader.GetInt32(1),
+                    Synopsis = reader.IsDBNull(2) ? null : reader.GetString(2),
+                    Cast = reader.IsDBNull(3) ? null : reader.GetString(3),
+                    Rating = reader.IsDBNull(4) ? null : reader.GetInt32(4),
+                    Pg = reader.IsDBNull(5) ? null : reader.GetString(5),
+                    PosterUrl = reader.IsDBNull(6) ? null : reader.GetString(6),
+                };
+            }
+            catch (Exception ex) { _log($"DB legacy lookup failed for '{lookupKey}': {ex.Message}", "WARN"); return null; }
+        }
+
+        // ---------------- MetadataMatches (shared with organiser) ----------------
+        public async Task<MetadataMatchRecord?> GetMetadataMatchAsync(string lookupKey, string mediaType)
+        {
+            try
+            {
+                using var connection = OpenConnection();
+                var command = connection.CreateCommand();
+                command.CommandText = @"
+                    SELECT LookupKey, MediaType, ProviderId, Title, Year
+                    FROM MetadataMatches WHERE LookupKey = @key AND MediaType = @type";
+                command.Parameters.AddWithValue("@key", TitleNormalizer.Normalize(lookupKey));
+                command.Parameters.AddWithValue("@type", (mediaType ?? string.Empty).Trim().ToLowerInvariant());
+                using var reader = await command.ExecuteReaderAsync();
+                if (!await reader.ReadAsync()) return null;
+                return new MetadataMatchRecord
+                {
+                    LookupKey = reader.GetString(0),
+                    MediaType = reader.GetString(1),
+                    ProviderId = reader.GetInt32(2),
+                    Title = reader.IsDBNull(3) ? null : reader.GetString(3),
+                    Year = reader.IsDBNull(4) ? null : reader.GetInt32(4),
+                };
+            }
+            catch (Exception ex) { _log($"DB match lookup failed: {ex.Message}", "WARN"); return null; }
+        }
+
+        public async Task SaveMetadataMatchAsync(string lookupKey, string mediaType, int providerId, string? title, int? year)
+        {
+            try
+            {
+                using var connection = OpenConnection();
+                var command = connection.CreateCommand();
+                command.CommandText = @"
+                    INSERT INTO MetadataMatches (LookupKey, MediaType, ProviderId, Title, Year, UpdatedAt)
+                    VALUES (@key, @type, @id, @title, @year, @updated)
+                    ON CONFLICT(LookupKey, MediaType) DO UPDATE SET
+                        ProviderId = excluded.ProviderId, Title = excluded.Title,
+                        Year = excluded.Year, UpdatedAt = excluded.UpdatedAt;";
+                command.Parameters.AddWithValue("@key", TitleNormalizer.Normalize(lookupKey));
+                command.Parameters.AddWithValue("@type", (mediaType ?? string.Empty).Trim().ToLowerInvariant());
+                command.Parameters.AddWithValue("@id", providerId);
+                command.Parameters.AddWithValue("@title", title ?? (object)DBNull.Value);
+                command.Parameters.AddWithValue("@year", year ?? (object)DBNull.Value);
+                command.Parameters.AddWithValue("@updated", DateTime.UtcNow.ToString("o"));
+                await command.ExecuteNonQueryAsync();
+            }
+            catch (Exception ex) { _log($"DB save match failed: {ex.Message}", "WARN"); }
+        }
+
+        // ---------------- DetailCache ----------------
+        public async Task<TmdbDetail?> GetDetailCacheAsync(int tmdbId, string mediaType)
+        {
+            try
+            {
+                using var connection = OpenConnection();
+                var command = connection.CreateCommand();
+                command.CommandText = "SELECT Json, FetchedAt FROM DetailCache WHERE TmdbId = @id AND MediaType = @type";
+                command.Parameters.AddWithValue("@id", tmdbId);
+                command.Parameters.AddWithValue("@type", mediaType);
+                using var reader = await command.ExecuteReaderAsync();
+                if (!await reader.ReadAsync()) return null;
+                string fetched = reader.GetString(1);
+                if (DateTime.TryParse(fetched, out var when) && DateTime.UtcNow - when.ToUniversalTime() > DetailCacheTtl)
+                    return null;
+                return JsonConvert.DeserializeObject<TmdbDetail>(reader.GetString(0));
+            }
+            catch (Exception ex) { _log($"DB detail cache read failed: {ex.Message}", "WARN"); return null; }
+        }
+
+        public async Task SaveDetailCacheAsync(TmdbDetail detail)
+        {
+            if (detail == null || detail.TmdbId == 0) return;
+            try
+            {
+                using var connection = OpenConnection();
+                var command = connection.CreateCommand();
+                command.CommandText = @"
+                    INSERT INTO DetailCache (TmdbId, MediaType, Json, FetchedAt)
+                    VALUES (@id, @type, @json, @now)
+                    ON CONFLICT(TmdbId, MediaType) DO UPDATE SET Json = excluded.Json, FetchedAt = excluded.FetchedAt;";
+                command.Parameters.AddWithValue("@id", detail.TmdbId);
+                command.Parameters.AddWithValue("@type", detail.MediaType);
+                command.Parameters.AddWithValue("@json", JsonConvert.SerializeObject(detail));
+                command.Parameters.AddWithValue("@now", DateTime.UtcNow.ToString("o"));
+                await command.ExecuteNonQueryAsync();
+            }
+            catch (Exception ex) { _log($"DB detail cache save failed: {ex.Message}", "WARN"); }
+        }
+
+        // ---------------- LibraryIndex ----------------
+        public async Task SaveLibraryIndexAsync(IReadOnlyList<LibraryTitle> titles)
+        {
+            try
+            {
+                using var connection = OpenConnection();
+                using var tx = connection.BeginTransaction();
+                var roots = titles.Select(t => t.RootPath).Distinct().ToList();
+                foreach (string root in roots)
+                {
+                    var del = connection.CreateCommand();
+                    del.Transaction = tx;
+                    del.CommandText = "DELETE FROM LibraryIndex WHERE RootPath = @root";
+                    del.Parameters.AddWithValue("@root", root);
+                    del.ExecuteNonQuery();
+                }
+                string now = DateTime.UtcNow.ToString("o");
+                foreach (var t in titles)
+                {
+                    var cmd = connection.CreateCommand();
+                    cmd.Transaction = tx;
+                    cmd.CommandText = @"
+                        INSERT OR REPLACE INTO LibraryIndex
+                        (FolderPath, RootPath, LookupKey, Type, Title, Year, ScannedAt)
+                        VALUES (@folder, @root, @key, @type, @title, @year, @now)";
+                    cmd.Parameters.AddWithValue("@folder", t.FolderPath);
+                    cmd.Parameters.AddWithValue("@root", t.RootPath);
+                    cmd.Parameters.AddWithValue("@key", t.LookupKey);
+                    cmd.Parameters.AddWithValue("@type", t.Type);
+                    cmd.Parameters.AddWithValue("@title", t.ParsedTitleOrFolder());
+                    cmd.Parameters.AddWithValue("@year", t.ParsedYear ?? t.Year ?? (object)DBNull.Value);
+                    cmd.Parameters.AddWithValue("@now", now);
+                    cmd.ExecuteNonQuery();
+                }
+                tx.Commit();
+            }
+            catch (Exception ex) { _log($"DB library index save failed: {ex.Message}", "WARN"); }
+        }
+
+        public async Task<List<LibraryTitle>> LoadLibraryIndexAsync()
+        {
+            var results = new List<LibraryTitle>();
+            try
+            {
+                using var connection = OpenConnection();
+                var command = connection.CreateCommand();
+                command.CommandText = "SELECT FolderPath, RootPath, LookupKey, Type, Title, Year FROM LibraryIndex ORDER BY Title";
+                using var reader = await command.ExecuteReaderAsync();
+                while (await reader.ReadAsync())
+                {
+                    string folder = reader.GetString(0);
+                    if (!Directory.Exists(folder)) continue;
+                    var title = new LibraryTitle
+                    {
+                        FolderPath = folder,
+                        RootPath = reader.IsDBNull(1) ? string.Empty : reader.GetString(1),
+                        LookupKey = reader.IsDBNull(2) ? string.Empty : reader.GetString(2),
+                        Type = reader.IsDBNull(3) ? "Movie" : reader.GetString(3),
+                        FolderTitle = reader.IsDBNull(4) ? Path.GetFileName(folder) : reader.GetString(4),
+                        Title = reader.IsDBNull(4) ? Path.GetFileName(folder) : reader.GetString(4),
+                        ParsedTitle = reader.IsDBNull(4) ? Path.GetFileName(folder) : reader.GetString(4),
+                        Year = reader.IsDBNull(5) ? null : reader.GetInt32(5),
+                    };
+                    title.ParsedYear = title.Year;
+                    results.Add(title);
+                }
+            }
+            catch (Exception ex) { _log($"DB library index load failed: {ex.Message}", "WARN"); }
+            return results;
+        }
+
+        // ---------------- Playback history ----------------
+        public async Task RecordPlaybackAsync(string folderPath, string filePath)
+        {
+            try
+            {
+                using var connection = OpenConnection();
+                var command = connection.CreateCommand();
+                command.CommandText = "INSERT INTO PlaybackHistory (FolderPath, FilePath, PlayedAt) VALUES (@f, @p, @now)";
+                command.Parameters.AddWithValue("@f", folderPath);
+                command.Parameters.AddWithValue("@p", filePath);
+                command.Parameters.AddWithValue("@now", DateTime.UtcNow.ToString("o"));
+                await command.ExecuteNonQueryAsync();
+            }
+            catch (Exception ex) { _log($"DB playback record failed: {ex.Message}", "WARN"); }
+        }
+
+        public async Task<List<string>> GetContinueWatchingFoldersAsync(int take = 24)
+        {
+            var folders = new List<string>();
+            try
+            {
+                using var connection = OpenConnection();
+                var command = connection.CreateCommand();
+                command.CommandText = @"
+                    SELECT FolderPath FROM PlaybackHistory
+                    GROUP BY FolderPath ORDER BY MAX(PlayedAt) DESC LIMIT @take";
+                command.Parameters.AddWithValue("@take", take);
+                using var reader = await command.ExecuteReaderAsync();
+                while (await reader.ReadAsync())
+                    folders.Add(reader.GetString(0));
+            }
+            catch (Exception ex) { _log($"DB continue-watching failed: {ex.Message}", "WARN"); }
+            return folders;
+        }
+    }
+}

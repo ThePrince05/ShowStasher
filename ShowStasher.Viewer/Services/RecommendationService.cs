@@ -1,0 +1,192 @@
+using ShowStasher.Viewer.Helpers;
+using ShowStasher.Viewer.Models;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace ShowStasher.Viewer.Services
+{
+    /// <summary>
+    /// Trending / recommendations with the hard rule from the requirements:
+    /// a title is only ever recommended when it resolves to a folder actually
+    /// present in the scanned library (on the E: "Mr Legend" drive). Everything
+    /// TMDb suggests that is not owned is dropped silently.
+    /// </summary>
+    public class RecommendationService
+    {
+        private readonly TmdbClient _tmdb;
+        private readonly ViewerDbService _db;
+        private readonly Action<string, string> _log;
+
+        public RecommendationService(TmdbClient tmdb, ViewerDbService db, Action<string, string> log)
+        {
+            _tmdb = tmdb;
+            _db = db;
+            _log = log;
+        }
+
+        private sealed class LibraryIndex
+        {
+            public Dictionary<string, LibraryTitle> ByTmdbId { get; } = new(StringComparer.OrdinalIgnoreCase);
+            public Dictionary<string, List<LibraryTitle>> ByKey { get; } = new(StringComparer.OrdinalIgnoreCase);
+            public Dictionary<string, LibraryTitle> ByKeyYear { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+            public static LibraryIndex Build(IReadOnlyList<LibraryTitle> library)
+            {
+                var index = new LibraryIndex();
+                foreach (var t in library)
+                {
+                    if (t.TmdbId.HasValue)
+                        index.ByTmdbId[$"{t.TmdbMediaType}:{t.TmdbId.Value}"] = t;
+
+                    foreach (string variant in TitleNormalizer.Variants(t.DisplayTitleClean()))
+                    {
+                        if (variant.Length == 0) continue;
+                        if (!index.ByKey.TryGetValue(variant, out var list))
+                        {
+                            list = new List<LibraryTitle>();
+                            index.ByKey[variant] = list;
+                        }
+                        if (!list.Contains(t)) list.Add(t);
+
+                        int? year = t.Year ?? t.ParsedYear;
+                        if (year.HasValue)
+                            index.ByKeyYear[$"{variant}|{year.Value}"] = t;
+                    }
+                }
+                return index;
+            }
+        }
+
+        /// <summary>Resolve one TMDb candidate to an on-disk title, or null when not owned.</summary>
+        public static LibraryTitle? Resolve(TmdbCandidate candidate, IReadOnlyList<LibraryTitle> library) =>
+            Resolve(candidate, LibraryIndex.Build(library));
+
+        private static LibraryTitle? Resolve(TmdbCandidate candidate, LibraryIndex index)
+        {
+            if (candidate == null || candidate.Id <= 0) return null;
+
+            if (index.ByTmdbId.TryGetValue($"{candidate.MediaType}:{candidate.Id}", out var byId))
+                return byId;
+
+            foreach (string variant in TitleNormalizer.Variants(candidate.Title))
+            {
+                if (candidate.Year.HasValue &&
+                    index.ByKeyYear.TryGetValue($"{variant}|{candidate.Year.Value}", out var byYear) &&
+                    byYear.TmdbMediaType == candidate.MediaType)
+                    return byYear;
+
+                if (index.ByKey.TryGetValue(variant, out var matches))
+                {
+                    // Type-strict: a movie candidate must never resolve to a series
+                    // folder (or vice versa) just because the titles collide.
+                    var pool = matches.Where(m => m.TmdbMediaType == candidate.MediaType).ToList();
+                    if (pool.Count == 0) continue;
+                    if (pool.Count == 1) return pool[0];
+                    if (candidate.Year.HasValue)
+                    {
+                        var yearMatch = pool.FirstOrDefault(m =>
+                            (m.Year ?? m.ParsedYear).HasValue &&
+                            Math.Abs((m.Year ?? m.ParsedYear)!.Value - candidate.Year.Value) <= 1);
+                        if (yearMatch != null) return yearMatch;
+                    }
+                    var noYear = pool.FirstOrDefault(m => !(m.Year ?? m.ParsedYear).HasValue);
+                    if (noYear != null) return noYear;
+                }
+            }
+            return null;
+        }
+
+        /// <summary>Filter TMDb candidates down to owned library titles, order-preserving, de-duplicated.</summary>
+        public static List<LibraryTitle> FilterOwned(IEnumerable<TmdbCandidate> candidates, IReadOnlyList<LibraryTitle> library, string? excludeFolder = null)
+        {
+            var index = LibraryIndex.Build(library);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var results = new List<LibraryTitle>();
+            foreach (var c in candidates)
+            {
+                var hit = Resolve(c, index);
+                if (hit == null) continue;
+                if (!string.IsNullOrEmpty(excludeFolder) &&
+                    string.Equals(hit.FolderPath, excludeFolder, StringComparison.OrdinalIgnoreCase)) continue;
+                if (seen.Add(hit.FolderPath)) results.Add(hit);
+            }
+            return results;
+        }
+
+        /// <summary>Trending this week, but only the trending titles the user actually owns.</summary>
+        public async Task<List<LibraryTitle>> GetTrendingOwnedAsync(IReadOnlyList<LibraryTitle> library, CancellationToken ct = default)
+        {
+            var trending = await _tmdb.GetTrendingAsync("week", pages: 2, ct);
+            var owned = FilterOwned(trending, library);
+            _log($"Trending: {owned.Count} of {trending.Count} trending titles are in your library.", "INFO");
+            return owned;
+        }
+
+        /// <summary>
+        /// "Recommended for you": takes the user's highest-rated matched titles, pulls
+        /// their TMDb similar/recommendations, keeps only owned hits, ranks by how many
+        /// of the seed titles suggested them.
+        /// </summary>
+        public async Task<List<LibraryTitle>> GetRecommendedForYouAsync(IReadOnlyList<LibraryTitle> library, CancellationToken ct = default)
+        {
+            var seeds = library
+                .Where(t => t.TmdbId.HasValue && t.Rating.HasValue)
+                .OrderByDescending(t => t.Rating!.Value)
+                .Take(6)
+                .ToList();
+
+            var scores = new Dictionary<string, (LibraryTitle Title, double Score)>(StringComparer.OrdinalIgnoreCase);
+            var index = LibraryIndex.Build(library);
+            var seedFolders = new HashSet<string>(seeds.Select(s => s.FolderPath), StringComparer.OrdinalIgnoreCase);
+
+            foreach (var seed in seeds)
+            {
+                ct.ThrowIfCancellationRequested();
+                var detail = await GetDetailCachedOrFetchAsync(seed.TmdbMediaType, seed.TmdbId!.Value, ct);
+                if (detail == null) continue;
+                foreach (var candidate in detail.Recommendations)
+                {
+                    var hit = Resolve(candidate, index);
+                    if (hit == null || seedFolders.Contains(hit.FolderPath)) continue;
+                    double weight = 1.0 + (candidate.VoteAverage / 10.0);
+                    if (scores.TryGetValue(hit.FolderPath, out var existing))
+                        scores[hit.FolderPath] = (hit, existing.Score + weight);
+                    else
+                        scores[hit.FolderPath] = (hit, weight);
+                }
+            }
+
+            return scores.Values
+                .OrderByDescending(s => s.Score)
+                .ThenByDescending(s => s.Title.Rating ?? 0)
+                .Select(s => s.Title)
+                .Take(24)
+                .ToList();
+        }
+
+        /// <summary>"More like this" on the detail page — owned titles only.</summary>
+        public async Task<List<LibraryTitle>> GetMoreLikeThisAsync(LibraryTitle title, TmdbDetail detail, IReadOnlyList<LibraryTitle> library, CancellationToken ct = default)
+        {
+            _ = ct;
+            return FilterOwned(detail.Recommendations, library, excludeFolder: title.FolderPath).Take(18).ToList();
+        }
+
+        public async Task<TmdbDetail?> GetDetailCachedOrFetchAsync(string mediaType, int tmdbId, CancellationToken ct = default)
+        {
+            var cached = await _db.GetDetailCacheAsync(tmdbId, mediaType);
+            if (cached != null) return cached;
+            var fetched = await _tmdb.GetDetailsAsync(mediaType, tmdbId, ct);
+            if (fetched != null) await _db.SaveDetailCacheAsync(fetched);
+            return fetched;
+        }
+    }
+
+    internal static class LibraryTitleTextExtensions
+    {
+        public static string DisplayTitleClean(this LibraryTitle title) =>
+            title.DisplayTitle;
+    }
+}

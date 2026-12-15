@@ -1,0 +1,429 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using ShowStasher.Viewer.Models;
+using ShowStasher.Viewer.MVVM.Views;
+using ShowStasher.Viewer.Services;
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using Application = System.Windows.Application;
+
+namespace ShowStasher.Viewer.MVVM.ViewModels
+{
+    public partial class MainViewModel : ObservableObject, IDisposable
+    {
+        private readonly List<LibraryTitle> _library = new();
+        private ViewerDbService? _db;
+        private TmdbClient? _tmdb;
+        private PosterCacheService? _posters;
+        private RecommendationService? _recommendations;
+        private LibraryScanner? _scanner;
+        private CancellationTokenSource? _enrichCts;
+        private bool _initialized;
+
+        [ObservableProperty] private object? _currentView;
+        [ObservableProperty] private string _searchText = string.Empty;
+        [ObservableProperty] private string _statusText = "Starting…";
+        [ObservableProperty] private string _librarySummary = string.Empty;
+        [ObservableProperty] private bool _isBusy;
+        [ObservableProperty] private double _progressValue;
+        [ObservableProperty] private string _moviesPath = string.Empty;
+        [ObservableProperty] private string _tvPath = string.Empty;
+        [ObservableProperty] private string _tmdbApiKey = string.Empty;
+        [ObservableProperty] private string _selectedNav = "Home";
+
+        public HomeViewModel Home { get; private set; } = null!;
+        public BrowseViewModel Browse { get; private set; } = null!;
+        public DetailViewModel Detail { get; private set; } = null!;
+
+        public IReadOnlyList<LibraryTitle> Library => _library;
+        public ViewerDbService Db => _db!;
+        public TmdbClient? Tmdb => _tmdb;
+        public PosterCacheService Posters => _posters!;
+        public RecommendationService Recommendations => _recommendations!;
+        public LibraryScanner Scanner => _scanner!;
+
+        public bool IsHomeActive => SelectedNav == "Home";
+        public bool IsMoviesActive => SelectedNav == "Movies";
+        public bool IsTvActive => SelectedNav == "TV";
+
+        public MainViewModel()
+        {
+            Home = new HomeViewModel(this);
+            Browse = new BrowseViewModel(this);
+            Detail = new DetailViewModel(this);
+            CurrentView = Home;
+            _ = InitializeAsync();
+        }
+
+        partial void OnSelectedNavChanged(string value)
+        {
+            OnPropertyChanged(nameof(IsHomeActive));
+            OnPropertyChanged(nameof(IsMoviesActive));
+            OnPropertyChanged(nameof(IsTvActive));
+        }
+
+        partial void OnSearchTextChanged(string value)
+        {
+            if (!_initialized) return;
+            Browse.SearchText = value;
+            if (SelectedNav != "Search") SelectedNav = "Search";
+            if (!ReferenceEquals(CurrentView, Browse)) CurrentView = Browse;
+        }
+
+        private async Task InitializeAsync()
+        {
+            try
+            {
+                _db = new ViewerDbService(Log);
+                _scanner = new LibraryScanner(Log);
+                _enrichCts = new CancellationTokenSource();
+
+                string? savedMoviesPath = await _db.GetSettingAsync("ViewerMoviesPath");
+                string? savedTvPath = await _db.GetSettingAsync("ViewerTvPath");
+                MoviesPath = savedMoviesPath ?? DefaultPath(@"E:\Movies");
+                TvPath = savedTvPath ?? DefaultPath(@"E:\TV Series");
+                TmdbApiKey = await _db.GetSettingAsync("TMDbApiKey") ?? string.Empty;
+
+                // Persist defaults on first run so Settings shows the real paths.
+                if (savedMoviesPath == null) await _db.SaveSettingAsync("ViewerMoviesPath", MoviesPath);
+                if (savedTvPath == null) await _db.SaveSettingAsync("ViewerTvPath", TvPath);
+
+                var api = new ApiHttpClient(Log, new ApiThrottle(25, TimeSpan.FromSeconds(1)));
+                _posters = new PosterCacheService(api, Log);
+                _tmdb = new TmdbClient(TmdbApiKey, api, Log);
+                _recommendations = new RecommendationService(_tmdb, _db, Log);
+
+                if (!_tmdb.HasApiKey)
+                    Log("No TMDb API key saved — artwork/metadata enrichment is disabled. Open Settings to add the key you use in ShowStasher.", "WARN");
+
+                _initialized = true;
+
+                // 1) Instant paint from the last scan index, if any.
+                var indexed = await _db.LoadLibraryIndexAsync();
+                if (indexed.Count > 0)
+                {
+                    SetLibrary(indexed);
+                    await ApplyCachedMetadataAsync(indexed);
+                    Log($"Loaded {indexed.Count} titles from the last scan.", "INFO");
+                }
+
+                // 2) Fresh scan (never blocks the visible UI).
+                await RescanAsync();
+
+                // 3) Background enrichment + home rows.
+                _ = Task.Run(async () =>
+                {
+                    await EnrichLibraryAsync(_enrichCts.Token);
+                    await Home.RefreshAsync();
+                });
+                _ = Home.RefreshAsync();
+            }
+            catch (Exception ex)
+            {
+                Log($"Startup failed: {ex.Message}", "ERROR");
+            }
+        }
+
+        private static string DefaultPath(string path) => Directory.Exists(path) ? path : path;
+
+        public async Task RescanAsync()
+        {
+            if (_scanner == null || _db == null) return;
+            IsBusy = true;
+            try
+            {
+                Log($"Scanning {MoviesPath} and {TvPath}…", "INFO");
+                var scanned = await _scanner.ScanAsync(MoviesPath, TvPath, _enrichCts?.Token ?? default);
+                var merged = MergeWithExisting(scanned);
+                SetLibrary(merged);
+                await _db.SaveLibraryIndexAsync(merged);
+                await ApplyCachedMetadataAsync(merged);
+                Log($"Scan complete: {merged.Count(t => t.Type == "Movie")} movies, {merged.Count(t => t.Type == "Series")} series.", "INFO");
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { Log($"Scan failed: {ex.Message}", "ERROR"); }
+            finally { IsBusy = false; }
+        }
+
+        private List<LibraryTitle> MergeWithExisting(List<LibraryTitle> scanned)
+        {
+            if (_library.Count == 0) return scanned;
+            var previous = _library.ToDictionary(t => t.FolderPath, StringComparer.OrdinalIgnoreCase);
+            foreach (var title in scanned)
+            {
+                if (!previous.TryGetValue(title.FolderPath, out var old)) continue;
+                title.TmdbId = old.TmdbId;
+                title.IsMatched = old.IsMatched;
+                title.PosterUrl = old.PosterUrl;
+                title.BackdropUrl = old.BackdropUrl;
+                title.PosterImage = old.PosterImage;
+                title.BackdropImage = old.BackdropImage;
+                if (old.Rating.HasValue) title.Rating = old.Rating;
+                if (!string.IsNullOrEmpty(old.Synopsis)) title.Synopsis = old.Synopsis;
+                if (!string.IsNullOrEmpty(old.Pg)) title.Pg = old.Pg;
+                title.Genres = old.Genres;
+                title.Cast = old.Cast;
+                title.RefreshComputed();
+            }
+            return scanned;
+        }
+
+        private void SetLibrary(List<LibraryTitle> titles)
+        {
+            lock (_library)
+            {
+                _library.Clear();
+                _library.AddRange(titles);
+            }
+            int movies = titles.Count(t => t.Type == "Movie");
+            int series = titles.Count(t => t.Type == "Series");
+            LibrarySummary = $"{movies:N0} movies  •  {series:N0} TV series";
+            Application.Current?.Dispatcher.InvokeAsync(() =>
+            {
+                Browse.ApplyFilters();
+                Home.NotifyLibraryChanged();
+            });
+        }
+
+        public List<LibraryTitle> LibrarySnapshot()
+        {
+            lock (_library) return _library.ToList();
+        }
+
+        /// <summary>Applies legacy organiser cache + shared matches + detail cache (no network).</summary>
+        public async Task ApplyCachedMetadataAsync(IReadOnlyList<LibraryTitle> titles)
+        {
+            if (_db == null) return;
+            foreach (var title in titles)
+            {
+                string organiserType = title.Type == "Series" ? "series" : "movie";
+                var legacy = await _db.GetLegacyMetadataAsync(title.LookupKey, organiserType);
+                var match = await _db.GetMetadataMatchAsync(title.LookupKey, organiserType);
+                TmdbDetail? detail = null;
+                if (match != null)
+                    detail = await _db.GetDetailCacheAsync(match.ProviderId, title.TmdbMediaType);
+
+                var t = title;
+                await Application.Current.Dispatcher.InvokeAsync(() =>
+                {
+                    if (legacy != null)
+                        t.ApplyLegacy(legacy.Title, legacy.Year, legacy.Synopsis, legacy.Cast, legacy.Rating, legacy.Pg, legacy.PosterUrl);
+                    if (match != null)
+                    {
+                        t.TmdbId = match.ProviderId;
+                        if (detail != null) t.ApplyDetail(detail);
+                        else t.IsMatched = true;
+                    }
+                    if (t.Year == null) t.Year = t.ParsedYear;
+                    t.RefreshComputed();
+                });
+            }
+            Browse.RefreshGenres();
+        }
+
+        /// <summary>Background auto-match + detail fetch for every title without a TMDb id.</summary>
+        public async Task EnrichLibraryAsync(CancellationToken ct)
+        {
+            if (_tmdb == null || !_tmdb.HasApiKey || _db == null) return;
+            var pending = LibrarySnapshot()
+                .Where(t => !t.TmdbId.HasValue)
+                .OrderBy(t => t.DisplayTitle, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (pending.Count == 0) return;
+
+            Log($"Matching artwork/metadata for {pending.Count} titles in the background…", "INFO");
+            IsBusy = true;
+            int done = 0;
+            try
+            {
+                var gate = new SemaphoreSlim(4, 4);
+                var tasks = pending.Select(async title =>
+                {
+                    await gate.WaitAsync(ct);
+                    try
+                    {
+                        await EnrichTitleAsync(title, ct);
+                    }
+                    finally
+                    {
+                        gate.Release();
+                        int n = Interlocked.Increment(ref done);
+                        if (n % 10 == 0 || n == pending.Count)
+                        {
+                            double pct = pending.Count == 0 ? 100 : 100.0 * n / pending.Count;
+                            Application.Current?.Dispatcher.InvokeAsync(() =>
+                            {
+                                ProgressValue = pct;
+                                StatusText = $"Matching titles… {n:N0} / {pending.Count:N0}";
+                            });
+                        }
+                    }
+                });
+                await Task.WhenAll(tasks);
+                Log($"Enrichment complete — {LibrarySnapshot().Count(t => t.TmdbId.HasValue):N0} titles matched on TMDb.", "INFO");
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { Log($"Enrichment stopped: {ex.Message}", "WARN"); }
+            finally
+            {
+                await Application.Current.Dispatcher.InvokeAsync(() => { IsBusy = false; ProgressValue = 0; });
+                Browse.RefreshGenres();
+            }
+        }
+
+        public async Task<bool> EnrichTitleAsync(LibraryTitle title, CancellationToken ct = default)
+        {
+            if (_tmdb == null || _db == null || title.TmdbId.HasValue) return title.TmdbId.HasValue;
+            try
+            {
+                var best = await _tmdb.SearchBestAsync(title.ParsedTitleOrFolder(), title.ParsedYear ?? title.Year, title.TmdbMediaType, ct);
+                if (best == null) return false;
+
+                await _db.SaveMetadataMatchAsync(title.LookupKey, title.Type == "Series" ? "series" : "movie",
+                    best.Id, best.Title, best.Year);
+
+                var detail = await _recommendations!.GetDetailCachedOrFetchAsync(title.TmdbMediaType, best.Id, ct);
+                await Application.Current.Dispatcher.InvokeAsync(() =>
+                {
+                    title.TmdbId = best.Id;
+                    title.IsMatched = true;
+                    if (detail != null) title.ApplyDetail(detail);
+                    else
+                    {
+                        title.Title = best.Title;
+                        if (best.Year.HasValue) title.Year = best.Year;
+                        if (!string.IsNullOrWhiteSpace(best.PosterUrl)) title.PosterUrl = best.PosterUrl;
+                        title.Rating = best.VoteAverage > 0 ? (int)Math.Round(best.VoteAverage * 10) : title.Rating;
+                        title.RefreshComputed();
+                    }
+                });
+                return true;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                Log($"Matching '{title.DisplayTitle}' failed: {ex.Message}", "WARN");
+                return false;
+            }
+        }
+
+        public async Task ApplyManualMatchAsync(LibraryTitle title, TmdbCandidate candidate)
+        {
+            if (_db == null) return;
+            await _db.SaveMetadataMatchAsync(title.LookupKey, title.Type == "Series" ? "series" : "movie",
+                candidate.Id, candidate.Title, candidate.Year);
+            var detail = _recommendations != null
+                ? await _recommendations.GetDetailCachedOrFetchAsync(candidate.MediaType, candidate.Id)
+                : null;
+            await Application.Current.Dispatcher.InvokeAsync(() =>
+            {
+                title.TmdbId = candidate.Id;
+                title.IsMatched = true;
+                title.PosterImage = null;
+                title.BackdropImage = null;
+                if (detail != null) title.ApplyDetail(detail);
+                else
+                {
+                    title.Title = candidate.Title;
+                    if (!string.IsNullOrWhiteSpace(candidate.PosterUrl)) title.PosterUrl = candidate.PosterUrl;
+                    title.RefreshComputed();
+                }
+            });
+            _ = LoadPosterAsync(title);
+            await Detail.LoadAsync(title, force: true);
+        }
+
+        public async Task LoadPosterAsync(LibraryTitle title)
+        {
+            if (_posters == null || title.PosterImage != null) return;
+            var image = await _posters.GetPosterImageAsync(title);
+            if (image != null)
+                await Application.Current.Dispatcher.InvokeAsync(() => title.PosterImage = image);
+        }
+
+        public void RequestPosters(IEnumerable<LibraryTitle> titles)
+        {
+            foreach (var t in titles) _ = LoadPosterAsync(t);
+        }
+
+        public void OpenTitle(LibraryTitle? title)
+        {
+            if (title == null) return;
+            SelectedNav = string.Empty;
+            CurrentView = Detail;
+            _ = Detail.LoadAsync(title);
+        }
+
+        [RelayCommand]
+        private void GoHome()
+        {
+            SelectedNav = "Home";
+            CurrentView = Home;
+            _ = Home.RefreshAsync();
+        }
+
+        [RelayCommand]
+        private void GoMovies()
+        {
+            SelectedNav = "Movies";
+            Browse.SetTypeFilter("Movie");
+            CurrentView = Browse;
+        }
+
+        [RelayCommand]
+        private void GoTv()
+        {
+            SelectedNav = "TV";
+            Browse.SetTypeFilter("Series");
+            CurrentView = Browse;
+        }
+
+        [RelayCommand]
+        private void OpenSettings()
+        {
+            var window = new SettingsWindow(this) { Owner = Application.Current.MainWindow };
+            window.ShowDialog();
+        }
+
+        public async Task SaveSettingsAsync(string moviesPath, string tvPath, string tmdbApiKey, bool rescan)
+        {
+            if (_db == null) return;
+            MoviesPath = moviesPath;
+            TvPath = tvPath;
+            TmdbApiKey = tmdbApiKey;
+            await _db.SaveSettingAsync("ViewerMoviesPath", moviesPath);
+            await _db.SaveSettingAsync("ViewerTvPath", tvPath);
+            await _db.SaveSettingAsync("TMDbApiKey", tmdbApiKey);
+
+            if (_tmdb != null && _tmdb.HasApiKey != !string.IsNullOrWhiteSpace(tmdbApiKey))
+            {
+                var api = new ApiHttpClient(Log, new ApiThrottle(25, TimeSpan.FromSeconds(1)));
+                _posters = new PosterCacheService(api, Log);
+                _tmdb = new TmdbClient(tmdbApiKey, api, Log);
+                _recommendations = new RecommendationService(_tmdb, _db, Log);
+            }
+            Log("Settings saved.", "INFO");
+            if (rescan) _ = RescanAsync();
+        }
+
+        private void Log(string message, string level = "INFO")
+        {
+            try { System.Diagnostics.Debug.WriteLine($"[{level}] {message}"); } catch { }
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher == null) { StatusText = message; return; }
+            if (dispatcher.CheckAccess()) StatusText = message;
+            else dispatcher.InvokeAsync(() => StatusText = message);
+        }
+
+        public void Dispose()
+        {
+            try { _enrichCts?.Cancel(); } catch { }
+        }
+    }
+}

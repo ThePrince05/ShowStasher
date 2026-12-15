@@ -1,0 +1,197 @@
+# ShowStasher — SCHEMA / HANDOVER FILE
+
+> **Purpose:** single source of truth for any human or AI continuing this repo.
+> Update this file in the **same commit** as any structural change.
+> Last updated: 2026-12-15 · Branch: `feature/netflix-viewer`
+
+## 1. What this repo is
+
+| Project | Role |
+|---|---|
+| `ShowStasher/` | Original WPF organiser: scans a messy folder, renames/moves files into `Movies/` + `TV Series/` letter folders using TMDb (movies/series) and Jikan (anime). **Do not break it.** |
+| `ShowStasher.Viewer/` | **NEW** Netflix-style browser for the organised library on drive `E:` (volume label **"Mr Legend"**). Card grid, detail page (synopsis, cast, trailer, episodes), and trending/recommendations **filtered to titles actually on disk**. |
+| `ShowStasher.Tests/` | xUnit tests for the original app (`FilenameParser`, `ApiHttpClient`, `ApiThrottle`, `WatchFolderService`). |
+
+Build/run everything:
+
+```powershell
+dotnet build "D:\Projects\Visual Studio\ShowStasher\Code\ShowStasher.sln"
+dotnet run --project "D:\Projects\Visual Studio\ShowStasher\Code\ShowStasher.Viewer\ShowStasher.Viewer.csproj"
+dotnet test  "D:\Projects\Visual Studio\ShowStasher\Code\ShowStasher.sln"
+```
+
+Target framework for all projects: `net8.0-windows10.0.17763.0`, WPF, `PlatformTarget=x86` (matches original).
+
+## 2. Library layout the Viewer reads (never writes/moves media files)
+
+Default roots (configurable in Viewer → Settings, persisted in DB `Settings`):
+
+- Movies: `E:\Movies\<Letter>\<Title> (<Year>)\<file>.mkv|mp4|…`
+- TV:     `E:\TV Series\<Letter>\<Show>\Season <n>\<nn> - <EpisodeTitle>.mkv|…`
+
+Observed 2026-12-15: ~1,269 movie folders, ~1,105 series folders, ~11,711 episode files,
+~1,321 movie files. The Viewer only **enumerates** these folders; playback shells out to the
+user's default player (MKV codecs are unreliable in WPF `MediaElement`/browsers).
+
+## 3. Viewer architecture
+
+```
+ShowStasher.Viewer/
+  App.xaml(.cs)                 StartupUri=MainWindow; dark Netflix resources only
+  SCHEMA.md                     copy of this file (keep in sync)
+  Models/
+    ParsedMediaInfo.cs          verbatim copy of organiser model (parser input/output)
+    LibraryTitle.cs             one on-disk title (movie folder or series folder) + metadata
+    CastMember.cs               name / character / profile-image URL
+    EpisodeFile.cs              one media file on disk (+ optional TMDb episode title)
+    TmdbCandidate.cs            search/trending hit before it is matched to a folder
+    TmdbDetail.cs               full TMDb detail (backdrop, genres, trailer, cast, similar…)
+  Helpers/
+    FilenameParser.cs           COPIED from ShowStasher/Helpers (namespace changed only)
+    TitleNormalizer.cs          NEW: shared NormalizeTitleKey + title variants (extracted
+                                from TMDbService/SqliteDbService which duplicated it)
+  Services/
+    ApiThrottle.cs              COPIED verbatim (sliding-window rate limiter)
+    ApiHttpClient.cs            COPIED, adapted: log delegate is Action<string,string>
+                                (level text) instead of MainViewModel.AppLogLevel;
+                                User-Agent "ShowStasher.Viewer/1.0"
+    LibraryScanner.cs           NEW: enumerates roots -> List<LibraryTitle>; per-title
+                                episode enumeration on demand (EnumerateEpisodes)
+    ViewerDbService.cs          NEW: shared SQLite DB (see §4); settings, legacy cache
+                                reads, MetadataMatches, detail cache, library index,
+                                playback history
+    TmdbClient.cs               NEW refactor of TMDbService: NO UI prompting (automatic
+                                best-match scoring), append_to_response details
+                                (videos,credits,similar,recommendations,certification),
+                                trending endpoints, SA age-rating conversion (kept)
+    PosterCacheService.cs       NEW: downloads poster/backdrop/profile images to
+                                %APPDATA%\ShowStasher\images\… throttled, cached on disk
+    RecommendationService.cs    NEW: trending + for-you rows. RULE: a recommendation is
+                                only returned if it resolves to a LibraryTitle on disk
+                                (by TmdbId first, else normalised title + type/year).
+    PlaybackService.cs          NEW: Process.Start(UseShellExecute) = default player;
+                                records playback history
+  Themes/NetflixDark.xaml       fixed dark palette (#141414 bg, #E50914 red, white text)
+  MVVM/ViewModels/
+    MainViewModel.cs            shell: navigation (Home/Movies/TV), search, scan+enrich
+                                orchestration, status/progress, settings persistence
+    HomeViewModel.cs            hero + rows (Trending / Recommended / Recently added /
+                                Continue watching / Top rated)
+    BrowseViewModel.cs          filter (type/genre/search/sort) + paging (96/page)
+    DetailViewModel.cs          selected title: backdrop, synopsis, cast, trailer key,
+                                seasons/episodes, "More like this" (owned only), Play
+  MVVM/Views/
+    MainWindow.xaml(.cs)        top bar (logo SEARCH nav Settings) + ContentControl
+    HomeView.xaml               hero banner + horizontal poster rails
+    BrowseView.xaml             filter bar + WrapPanel card grid + "Load more"
+    DetailView.xaml             backdrop hero, meta, cast row, WebView2 trailer,
+                                episode list, more-like-this rail
+    SettingsWindow.xaml(.cs)    Movies/TV roots, TMDb key, Rescan
+    MatchPickerWindow.xaml(.cs) manual TMDb match fallback (search -> pick candidate)
+  Converters/BoolToVisibilityConverter.cs
+```
+
+### Why copies instead of a shared Core library (for the next developer/AI)
+
+`ShowStasher` (organiser) services are coupled to its UI: `TMDbService` prompts through
+`IMetadataSelectionService`, logs via nested `MainViewModel.AppLogLevel`, and the DB logger
+signature leaks everywhere. Extracting a `ShowStasher.Core` project and rewiring the
+organiser is the correct long-term refactor, but it risks breaking a working app.
+The Viewer therefore carries **adapted copies** of the pure pieces
+(`FilenameParser`, `ApiThrottle`, `ApiHttpClient`) and a decoupled rewrite of the TMDb
+layer (`TmdbClient`). If you do the Core extraction later, delete the Viewer's copies and
+reference Core from both projects; keep the public surface of `ApiHttpClient`/`ITmdbClient`
+stable so ViewModels don't change.
+
+## 4. Database schema — `%APPDATA%\ShowStasher\Database.db` (SHARED with organiser)
+
+Both apps open the **same** SQLite file so artwork/metadata/TMDb key are shared.
+WAL journal mode is enabled by the Viewer. All Viewer DDL is `CREATE TABLE IF NOT EXISTS`.
+
+Existing tables (owned by organiser, Viewer reads + reuses, never drops):
+
+```sql
+MediaMetadataCache(Id PK, LookupKey, Title, Type, Year, Synopsis, Cast, Rating INT(%) ,
+  PG, PosterUrl, Season, Episode, EpisodeTitle, UNIQUE(LookupKey,Type,Season,Episode))
+  -- Type stored lower-case 'movie'/'series'; Season/Episode = -1 sentinel when null.
+  -- Series rows are per-episode (many rows per show, same poster/synopsis).
+History(...)            -- organiser move log. Viewer does not use.
+Settings(Key PK, Value) -- TMDbApiKey (shared!), LastSourcePath, LastDestinationPath,
+                        -- OfflineMode, templates… Viewer adds its own keys (below).
+MetadataMatches(LookupKey, MediaType, ProviderId, Title, Year, UpdatedAt,
+  PK(LookupKey,MediaType))  -- user-approved TMDb id per normalised folder title. REUSED.
+```
+
+Viewer tables (new):
+
+```sql
+DetailCache(TmdbId INT, MediaType TEXT, Json TEXT, FetchedAt TEXT, PK(TmdbId,MediaType))
+  -- TmdbDetail serialised with Newtonsoft; TTL 30 days; poster/backdrop URLs inside.
+LibraryIndex(FolderPath PK, RootPath, LookupKey, Type, Title, Year, ScannedAt)
+  -- last folder scan; lets the app paint instantly, then a background rescan refreshes.
+PlaybackHistory(Id PK, FolderPath, FilePath, PlayedAt)  -- drives "Continue watching"
+```
+
+Viewer `Settings` keys: `ViewerMoviesPath` (default `E:\Movies`),
+`ViewerTvPath` (default `E:\TV Series`), `ViewerLastScanUtc`.
+
+Images are files, not blobs: `%APPDATA%\ShowStasher\images\poster_{tmdbId}_{type}.jpg`,
+`backdrop_…jpg`, `person_{id}.jpg`. Cards bind to the local file once downloaded,
+placeholder (`Assets/Images/placeholder.png`) until then.
+
+## 5. Matching & enrichment pipeline (important invariants)
+
+1. **Scan** roots → `LibraryTitle` per title folder. Title/year come from the folder name
+   run through `FilenameParser.Parse` (movies: `Title (Year)`; series: folder = show name).
+   `LookupKey = TitleNormalizer.Normalize(title)` (lowercase, strip `[^\w\s]`).
+2. **Instant paint**: merge (a) `LibraryIndex`, (b) legacy `MediaMetadataCache`
+   poster/synopsis/rating/PG/cast for that LookupKey, (c) `MetadataMatches` TmdbId.
+3. **Enrich** (background, throttled 25 req/s via `ApiThrottle`, concurrency 4):
+   titles without a TmdbId are auto-matched by `TmdbClient.SearchBestAsync`
+   (score = exact normalised-title match ≫ year ±1 ≫ popularity). The chosen id is saved
+   to `MetadataMatches` (same table the organiser trusts) and the full detail to
+   `DetailCache`. **Never prompt per title** — ambiguous titles stay unmatched with a
+   placeholder and can be fixed manually from the detail page (Match picker).
+4. **Recommendations invariant**: `RecommendationService` intersects every TMDb trending /
+   similar / recommendations result with the on-disk index (TmdbId → normalised title →
+   title+year). Non-owned titles are dropped, never shown. Rows may be short; that's correct.
+
+## 6. UI notes
+
+- Fixed dark Netflix theme; no light mode in Viewer (organiser keeps its own themes).
+- Browse grid is **paged** (96 cards/page, "Load more") — the library is ~2,400 titles;
+  a virtualised WrapPanel over all of them decodes too many posters at once.
+- Poster `BitmapImage` uses `DecodePixelWidth=200`, `CacheOption=OnLoad`, loaded from the
+  local image cache; downloads happen only for displayed cards (throttled).
+- Trailer: `Microsoft.Web.WebView2` navigated to
+  `https://www.youtube.com/embed/{key}?autoplay=1&rel=0` when expanded, `about:blank`
+  when collapsed. If WebView2 runtime init fails, fall back to opening YouTube in browser.
+- Play = `ProcessStartInfo(UseShellExecute=true)` on the media file (default player/VLC).
+
+## 7. Conventions for whoever continues
+
+- MVVM with `CommunityToolkit.Mvvm` (`[ObservableProperty]`, `[RelayCommand]`), as organiser.
+- JSON via Newtonsoft `JObject` for TMDb (matches existing service style).
+- Log through `Action<string,string>` delegate injected into services (level text:
+  INFO/WARN/ERROR). No service may reference ViewModels or `Application.Current` except
+  dispatcher marshaling in ViewModels.
+- Any new table/Settings key/service → update §3–§5 of this file in the same commit.
+- Commit on `feature/netflix-viewer`; do not commit `bin/`, `obj/`, `*.db`, or the
+  `%APPDATA%` image cache (already gitignored patterns cover bin/obj/*.db).
+
+## 8. Status
+
+- [x] Explored organiser code + `E:` ("Mr Legend") library + shared DB cache (1,559 rows,
+      138 distinct titles, TMDb key present).
+- [x] Viewer project scaffold, schema, scanner, DB, TMDb client, recommendations (§5 rule).
+- [x] Home / Browse / Detail / Settings / Match-picker UI, WebView2 trailer, playback.
+- [x] `ShowStasher.Viewer.Tests` (xUnit): TitleNormalizer, LibraryScanner temp-tree scan,
+      RecommendationService owned-only filter (incl. movie-vs-series type strictness),
+      SA rating conversion. Full suite: 87 tests pass (59 organiser + 28 viewer).
+- [x] Smoke-tested against the real `E:` library: scan found 1,178 movies + 335 series,
+      hero/rails render, TMDb auto-matching persists to `MetadataMatches`/`DetailCache`.
+- [ ] First-run enrichment of ~1,500 titles is gradual by design (progress in status bar);
+      posters appear as each title is matched/downloaded. Leave the app open a few
+      minutes on first run to warm the cache, or just use it — it resumes every launch.
+- [ ] TODO next: extract `ShowStasher.Core` (see §3), "Continue watching" progress via
+      player position file, multi-root libraries, genre rows on Home.

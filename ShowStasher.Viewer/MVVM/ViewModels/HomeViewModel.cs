@@ -1,0 +1,173 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using ShowStasher.Viewer.Models;
+using ShowStasher.Viewer.Services;
+using System;
+using System.Collections.ObjectModel;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Media;
+using Application = System.Windows.Application;
+
+namespace ShowStasher.Viewer.MVVM.ViewModels
+{
+    public partial class HomeViewModel : ObservableObject
+    {
+        private readonly MainViewModel _owner;
+        private bool _refreshing;
+
+        [ObservableProperty] private LibraryTitle? _hero;
+        [ObservableProperty] private ImageSource? _heroBackdropImage;
+        [ObservableProperty] private string _heroSynopsis = string.Empty;
+
+        public ObservableCollection<LibraryTitle> Trending { get; } = new();
+        public ObservableCollection<LibraryTitle> ForYou { get; } = new();
+        public ObservableCollection<LibraryTitle> RecentlyAdded { get; } = new();
+        public ObservableCollection<LibraryTitle> ContinueWatching { get; } = new();
+        public ObservableCollection<LibraryTitle> TopMovies { get; } = new();
+        public ObservableCollection<LibraryTitle> TopSeries { get; } = new();
+
+        public bool HasHero => Hero != null;
+        public bool HasTrending => Trending.Count > 0;
+        public bool HasForYou => ForYou.Count > 0;
+        public bool HasRecentlyAdded => RecentlyAdded.Count > 0;
+        public bool HasContinueWatching => ContinueWatching.Count > 0;
+        public bool HasTopMovies => TopMovies.Count > 0;
+        public bool HasTopSeries => TopSeries.Count > 0;
+
+        public HomeViewModel(MainViewModel owner) => _owner = owner;
+
+        [RelayCommand]
+        private void OpenTitle(LibraryTitle? title) => _owner.OpenTitle(title);
+
+        [RelayCommand]
+        private void OpenHero() => _owner.OpenTitle(Hero);
+
+        [RelayCommand]
+        private async Task PlayHeroAsync()
+        {
+            if (Hero == null) return;
+            var episodes = await _owner.Scanner.EnumerateEpisodesAsync(Hero);
+            var first = episodes.FirstOrDefault();
+            if (first != null && PlaybackService.PlayFile(first.FilePath, (m, _) => _owner.StatusText = m))
+                await _owner.Db.RecordPlaybackAsync(Hero.FolderPath, first.FilePath);
+        }
+
+        public void NotifyLibraryChanged()
+        {
+            // Cheap rows can refresh immediately; network rows refresh on RefreshAsync.
+            Replace(RecentlyAdded, _owner.LibrarySnapshot().OrderByDescending(t => t.AddedDate).Take(18).ToList());
+            OnPropertyChanged(nameof(HasRecentlyAdded));
+        }
+
+        public async Task RefreshAsync()
+        {
+            if (_refreshing || _owner.Recommendations == null) return;
+            _refreshing = true;
+            try
+            {
+                var library = _owner.LibrarySnapshot();
+                if (library.Count == 0) return;
+
+                var trendingTask = _owner.Recommendations.GetTrendingOwnedAsync(library);
+                var forYouTask = _owner.Recommendations.GetRecommendedForYouAsync(library);
+                var trending = await trendingTask;
+                var forYou = await forYouTask;
+
+                await Application.Current.Dispatcher.InvokeAsync(() =>
+                {
+                    Replace(Trending, trending);
+                    Replace(ForYou, forYou);
+                    Replace(RecentlyAdded, library.OrderByDescending(t => t.AddedDate).Take(18).ToList());
+                    Replace(TopMovies, library.Where(t => t.Type == "Movie" && t.Rating.HasValue)
+                        .OrderByDescending(t => t.Rating!.Value).Take(18).ToList());
+                    Replace(TopSeries, library.Where(t => t.Type == "Series" && t.Rating.HasValue)
+                        .OrderByDescending(t => t.Rating!.Value).Take(18).ToList());
+                    NotifyRowVisibility();
+                });
+
+                _owner.RequestPosters(Trending.Concat(ForYou).Concat(TopMovies).Concat(TopSeries).Concat(RecentlyAdded));
+
+                // Continue watching (playback history -> folders still on disk)
+                var folders = await _owner.Db.GetContinueWatchingFoldersAsync();
+                var byFolder = library.ToDictionary(t => t.FolderPath, StringComparer.OrdinalIgnoreCase);
+                var continueWatching = folders
+                    .Where(byFolder.ContainsKey)
+                    .Select(f => byFolder[f])
+                    .Take(18)
+                    .ToList();
+                await Application.Current.Dispatcher.InvokeAsync(() =>
+                {
+                    Replace(ContinueWatching, continueWatching);
+                    OnPropertyChanged(nameof(HasContinueWatching));
+                });
+                _owner.RequestPosters(ContinueWatching);
+
+                // Hero: first trending title that has (or can get) a backdrop.
+                LibraryTitle? hero = null;
+                foreach (var candidate in trending)
+                {
+                    if (!string.IsNullOrWhiteSpace(candidate.BackdropUrl)) { hero = candidate; break; }
+                    if (candidate.TmdbId.HasValue)
+                    {
+                        var detail = await _owner.Recommendations.GetDetailCachedOrFetchAsync(candidate.TmdbMediaType, candidate.TmdbId.Value);
+                        if (detail?.BackdropUrl.Length > 0)
+                        {
+                            await Application.Current.Dispatcher.InvokeAsync(() => candidate.ApplyDetail(detail));
+                            hero = candidate;
+                            break;
+                        }
+                    }
+                }
+                hero ??= trending.FirstOrDefault()
+                         ?? library.Where(t => t.Rating.HasValue).OrderByDescending(t => t.Rating!.Value).FirstOrDefault();
+
+                await Application.Current.Dispatcher.InvokeAsync(() =>
+                {
+                    Hero = hero;
+                    HeroSynopsis = hero?.Synopsis ?? string.Empty;
+                    OnPropertyChanged(nameof(HasHero));
+                });
+
+                if (hero != null)
+                {
+                    _ = LoadHeroBackdropAsync(hero);
+                    _ = _owner.LoadPosterAsync(hero);
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                await Application.Current.Dispatcher.InvokeAsync(() => _owner.StatusText = $"Home refresh failed: {ex.Message}");
+            }
+            finally { _refreshing = false; }
+        }
+
+        private async Task LoadHeroBackdropAsync(LibraryTitle hero)
+        {
+            var image = await _owner.Posters.GetBackdropImageAsync(hero, 1280);
+            if (image != null)
+                await Application.Current.Dispatcher.InvokeAsync(() =>
+                {
+                    if (ReferenceEquals(Hero, hero)) HeroBackdropImage = image;
+                });
+        }
+
+        private void Replace(ObservableCollection<LibraryTitle> target, System.Collections.Generic.List<LibraryTitle> items)
+        {
+            target.Clear();
+            foreach (var item in items) target.Add(item);
+        }
+
+        private void NotifyRowVisibility()
+        {
+            OnPropertyChanged(nameof(HasTrending));
+            OnPropertyChanged(nameof(HasForYou));
+            OnPropertyChanged(nameof(HasRecentlyAdded));
+            OnPropertyChanged(nameof(HasTopMovies));
+            OnPropertyChanged(nameof(HasTopSeries));
+        }
+    }
+}

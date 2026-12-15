@@ -1,0 +1,92 @@
+<Window x:Class="ShowStasher.Viewer.MVVM.Views.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="clr-namespace:ShowStasher.Viewer.MVVM.ViewModels"
+        xmlns:views="clr-namespace:ShowStasher.Viewer.MVVM.Views"
+        Title="ShowStasher Viewer" Width="1420" Height="880"
+        WindowStartupLocation="CenterScreen" Background="#141414">
+
+    <Window.Resources>
+        <DataTemplate DataType="{x:Type vm:HomeViewModel}">
+            <views:HomeView />
+        </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:BrowseViewModel}">
+            <views:BrowseView />
+        </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:DetailViewModel}">
+            <views:DetailView />
+        </DataTemplate>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Top bar -->
+        <Border Grid.Row="0" Background="#141414" BorderBrush="#2A2A2A" BorderThickness="0,0,0,1">
+            <Grid Margin="20,8,20,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="SHOW" Foreground="White" FontSize="22" FontWeight="Bold" />
+                    <TextBlock Text="STASHER" Foreground="#E50914" FontSize="22" FontWeight="Bold" />
+                    <TextBlock Text="  VIEWER" Foreground="#808080" FontSize="12" VerticalAlignment="Center" Margin="2,4,0,0" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="28,0,0,0">
+                    <StackPanel>
+                        <Button Style="{StaticResource NavButton}" Content="Home" Command="{Binding GoHomeCommand}" />
+                        <Border Height="2" Background="#E50914" Visibility="{Binding IsHomeActive, Converter={StaticResource BoolToVisibility}}" />
+                    </StackPanel>
+                    <StackPanel Margin="6,0,0,0">
+                        <Button Style="{StaticResource NavButton}" Content="Movies" Command="{Binding GoMoviesCommand}" />
+                        <Border Height="2" Background="#E50914" Visibility="{Binding IsMoviesActive, Converter={StaticResource BoolToVisibility}}" />
+                    </StackPanel>
+                    <StackPanel Margin="6,0,0,0">
+                        <Button Style="{StaticResource NavButton}" Content="TV Series" Command="{Binding GoTvCommand}" />
+                        <Border Height="2" Background="#E50914" Visibility="{Binding IsTvActive, Converter={StaticResource BoolToVisibility}}" />
+                    </StackPanel>
+                </StackPanel>
+
+                <Border Grid.Column="3" VerticalAlignment="Center" BorderBrush="#4D4D4D" BorderThickness="1"
+                        Background="#1F1F1F" CornerRadius="4" Margin="0,0,10,0">
+                    <TextBox Width="250" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                             Background="Transparent" Foreground="White" BorderThickness="0"
+                             Padding="8,6" FontSize="13" ToolTip="Search your library" />
+                </Border>
+
+                <Button Grid.Column="4" Style="{StaticResource GhostButton}" Content="⚙ Settings"
+                        Command="{Binding OpenSettingsCommand}" VerticalAlignment="Center" />
+            </Grid>
+        </Border>
+
+        <ContentControl Grid.Row="1" Content="{Binding CurrentView}" />
+
+        <!-- Status bar -->
+        <Border Grid.Row="2" Background="#181818" BorderBrush="#2A2A2A" BorderThickness="0,1,0,0">
+            <Grid Margin="20,5,20,5">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="260" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="{Binding StatusText}" Foreground="#B3B3B3" FontSize="12"
+                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                <ProgressBar Grid.Column="1" Height="6" Minimum="0" Maximum="100" Value="{Binding ProgressValue}"
+                             Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisibility}}"
+                             VerticalAlignment="Center" Margin="10,0" />
+                <TextBlock Grid.Column="2" Text="{Binding LibrarySummary}" Foreground="#808080" FontSize="12"
+                           VerticalAlignment="Center" />
+            </Grid>
+        </Border>
+    </Grid>
+</Window>
