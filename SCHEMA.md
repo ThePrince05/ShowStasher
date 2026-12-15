@@ -174,6 +174,13 @@ placeholder (`Assets/Images/placeholder.png`) until then.
   only the skin is ShowStasher's. MainWindow uses the organiser's custom chrome:
   borderless window, 50px header with `top-image.png` icon + min/max/close
   `TitleBarButton`s, 35px footer. No light mode in Viewer (organiser keeps its own).
+- **Window placement**: first run sizes to 92% of `SystemParameters.WorkArea` centred
+  (a fixed 1420×880 at >100% scaling overflows the screen and pushes the caption
+  buttons off-edge). Position/size/maximised are persisted (`ViewerWindow*` settings,
+  one transaction on close) and restored clamped to the virtual screen. Two gotchas:
+  (1) parse placement with `InvariantCulture` — saving invariant but parsing current
+  culture silently fails on comma-decimal locales (en-ZA); (2) the header drag handler
+  must ignore presses that started on a `ButtonBase`, or it steals caption/nav clicks.
 - Browse grid is **paged** (96 cards/page, "Load more") — the library is ~2,400 titles;
   a virtualised WrapPanel over all of them decodes too many posters at once.
 - Poster `BitmapImage` uses `DecodePixelWidth=200`, `CacheOption=OnLoad`, loaded from the

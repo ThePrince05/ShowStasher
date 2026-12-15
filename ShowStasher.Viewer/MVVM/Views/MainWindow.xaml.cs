@@ -2,20 +2,94 @@ using ShowStasher.Viewer.MVVM.ViewModels;
 using System;
 using System.ComponentModel;
 using System.Windows;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Media;
 
 namespace ShowStasher.Viewer.MVVM.Views
 {
     // Custom chrome mirrors the organiser's MainWindow: drag by the header,
     // min/max/close title-bar buttons, and an 8px inset while maximised so the
     // rounded root border is not clipped by the screen edges.
+    //
+    // Placement: the window used to open with WindowStartupLocation=CenterScreen at
+    // a fixed 1420x880, which at >100% display scaling is larger than the screen —
+    // it centred partly off-screen, pushing the caption buttons out of reach.
+    // Instead we size to 92% of the work area on first run and remember the
+    // last position/size (clamped to the virtual screen) in Settings.
     public partial class MainWindow : Window
     {
+        private const string KeyLeft = "ViewerWindowLeft";
+        private const string KeyTop = "ViewerWindowTop";
+        private const string KeyWidth = "ViewerWindowWidth";
+        private const string KeyHeight = "ViewerWindowHeight";
+        private const string KeyMaximized = "ViewerWindowMaximized";
+
         public MainWindow()
         {
             InitializeComponent();
             DataContext = new MainViewModel();
             StateChanged += OnStateChanged;
+            RestorePlacement();
+        }
+
+        private MainViewModel? ViewModel => DataContext as MainViewModel;
+
+        private void RestorePlacement()
+        {
+            var workArea = SystemParameters.WorkArea;
+            double virtualLeft = SystemParameters.VirtualScreenLeft;
+            double virtualTop = SystemParameters.VirtualScreenTop;
+            double virtualRight = virtualLeft + SystemParameters.VirtualScreenWidth;
+            double virtualBottom = virtualTop + SystemParameters.VirtualScreenHeight;
+
+            // Never let MinWidth/MinHeight push the window off a small or scaled screen.
+            MinWidth = Math.Min(900, workArea.Width);
+            MinHeight = Math.Min(600, workArea.Height);
+
+            var vm = ViewModel;
+            string? savedLeft = vm?.Db?.GetSettingSync(KeyLeft);
+            string? savedTop = vm?.Db?.GetSettingSync(KeyTop);
+            string? savedWidth = vm?.Db?.GetSettingSync(KeyWidth);
+            string? savedHeight = vm?.Db?.GetSettingSync(KeyHeight);
+
+            // Placement is SAVED with InvariantCulture; it must be parsed the same
+            // way — under comma-decimal locales (e.g. en-ZA) "1177.33" otherwise
+            // fails to parse and the window silently falls back to centred defaults.
+            var culture = System.Globalization.CultureInfo.InvariantCulture;
+            if (double.TryParse(savedLeft, culture, out double left) &&
+                double.TryParse(savedTop, culture, out double top) &&
+                double.TryParse(savedWidth, culture, out double width) &&
+                double.TryParse(savedHeight, culture, out double height))
+            {
+                Width = Math.Clamp(width, MinWidth, SystemParameters.VirtualScreenWidth);
+                Height = Math.Clamp(height, MinHeight, SystemParameters.VirtualScreenHeight);
+                // Keep at least part of the title bar reachable on some screen.
+                Left = Math.Clamp(left, virtualLeft - Width + 160, virtualRight - 160);
+                Top = Math.Clamp(top, virtualTop, virtualBottom - 60);
+            }
+            else
+            {
+                Width = Math.Clamp(workArea.Width * 0.92, MinWidth, workArea.Width);
+                Height = Math.Clamp(workArea.Height * 0.92, MinHeight, workArea.Height);
+                Left = workArea.Left + (workArea.Width - Width) / 2;
+                Top = workArea.Top + (workArea.Height - Height) / 2;
+            }
+
+            if (vm?.Db?.GetSettingSync(KeyMaximized) == "true")
+                WindowState = WindowState.Maximized;
+        }
+
+        private void SavePlacement()
+        {
+            var db = ViewModel?.Db;
+            if (db == null) return;
+
+            bool maximized = WindowState == WindowState.Maximized;
+            Rect bounds = maximized ? RestoreBounds : new Rect(Left, Top, Width, Height);
+            if (bounds.Width < MinWidth || bounds.Height < MinHeight) return;
+
+            db.SaveWindowPlacementSync(bounds.Left, bounds.Top, bounds.Width, bounds.Height, maximized);
         }
 
         private void OnStateChanged(object? sender, EventArgs e)
@@ -34,6 +108,11 @@ namespace ShowStasher.Viewer.MVVM.Views
 
         private void TitleBar_MouseDown(object sender, MouseButtonEventArgs e)
         {
+            // Dragging must never steal clicks from the header buttons
+            // (Min/Max/Close, nav, Settings): if the press started on a button,
+            // let the button handle it.
+            if (IsOnButton(e.OriginalSource as DependencyObject)) return;
+
             if (e.LeftButton == MouseButtonState.Pressed)
             {
                 if (e.ClickCount == 2)
@@ -43,6 +122,15 @@ namespace ShowStasher.Viewer.MVVM.Views
                 }
                 try { DragMove(); } catch (InvalidOperationException) { /* not in a drag-able state */ }
             }
+        }
+
+        private static bool IsOnButton(DependencyObject? source)
+        {
+            for (DependencyObject? current = source; current != null; current = VisualTreeHelper.GetParent(current))
+            {
+                if (current is System.Windows.Controls.Primitives.ButtonBase) return true;
+            }
+            return false;
         }
 
         private void Minimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
@@ -56,6 +144,7 @@ namespace ShowStasher.Viewer.MVVM.Views
 
         protected override void OnClosing(CancelEventArgs e)
         {
+            SavePlacement();
             if (DataContext is MainViewModel vm) vm.Dispose();
             base.OnClosing(e);
         }

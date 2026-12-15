@@ -4,7 +4,7 @@
         xmlns:vm="clr-namespace:ShowStasher.Viewer.MVVM.ViewModels"
         xmlns:views="clr-namespace:ShowStasher.Viewer.MVVM.Views"
         Title="ShowStasher Viewer" Width="1420" Height="880" MinWidth="900" MinHeight="600"
-        WindowStartupLocation="CenterScreen"
+        WindowStartupLocation="Manual"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent" ResizeMode="CanResize"
         FontFamily="Inter">
 
@@ -81,7 +81,7 @@
                             Command="{Binding OpenSettingsCommand}" VerticalAlignment="Center" />
 
                     <StackPanel Grid.Column="5" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
-                        <Button Style="{StaticResource TitleBarButton}" Click="Minimize_Click" ToolTip="Minimize">
+                        <Button x:Name="MinimizeButton" Style="{StaticResource TitleBarButton}" Click="Minimize_Click" ToolTip="Minimize">
                             <Viewbox Style="{StaticResource TitleBarIconViewbox}">
                                 <Path Data="{StaticResource IconMinimizeGeometry}" Style="{StaticResource TitleBarIconPath}" />
                             </Viewbox>
@@ -91,7 +91,7 @@
                                 <Path Data="{StaticResource IconMaximizeGeometry}" Style="{StaticResource TitleBarIconPath}" />
                             </Viewbox>
                         </Button>
-                        <Button Style="{StaticResource TitleBarButton}" Click="Close_Click" ToolTip="Close">
+                        <Button x:Name="CloseButton" Style="{StaticResource TitleBarButton}" Click="Close_Click" ToolTip="Close">
                             <Viewbox Style="{StaticResource TitleBarIconViewbox}">
                                 <Path Data="{StaticResource IconCloseGeometry}" Style="{StaticResource TitleBarIconPath}" />
                             </Viewbox>

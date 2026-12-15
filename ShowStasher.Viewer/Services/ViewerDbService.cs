@@ -92,7 +92,44 @@ namespace ShowStasher.Viewer.Services
         {
             var connection = new SqliteConnection(_connectionString);
             connection.Open();
+            // Background enrichment writes constantly; wait briefly for the lock
+            // instead of failing instantly (also keeps the window-placement save
+            // on close from erroring out).
+            using var pragma = connection.CreateCommand();
+            pragma.CommandText = "PRAGMA busy_timeout=5000;";
+            pragma.ExecuteNonQuery();
             return connection;
+        }
+
+        /// <summary>Writes all five window-placement keys in one transaction (used on close).</summary>
+        public void SaveWindowPlacementSync(double left, double top, double width, double height, bool maximized)
+        {
+            try
+            {
+                using var connection = OpenConnection();
+                using var tx = connection.BeginTransaction();
+                var values = new Dictionary<string, string>
+                {
+                    ["ViewerWindowLeft"] = left.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture),
+                    ["ViewerWindowTop"] = top.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture),
+                    ["ViewerWindowWidth"] = width.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture),
+                    ["ViewerWindowHeight"] = height.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture),
+                    ["ViewerWindowMaximized"] = maximized ? "true" : "false",
+                };
+                foreach (var (key, value) in values)
+                {
+                    var command = connection.CreateCommand();
+                    command.Transaction = tx;
+                    command.CommandText = @"
+                        INSERT INTO Settings (Key, Value) VALUES (@key, @value)
+                        ON CONFLICT(Key) DO UPDATE SET Value = excluded.Value;";
+                    command.Parameters.AddWithValue("@key", key);
+                    command.Parameters.AddWithValue("@value", value);
+                    command.ExecuteNonQuery();
+                }
+                tx.Commit();
+            }
+            catch (Exception ex) { _log($"DB window placement save failed: {ex.Message}", "ERROR"); }
         }
 
         // ---------------- Settings (shared table) ----------------
@@ -108,6 +145,36 @@ namespace ShowStasher.Viewer.Services
                 return result?.ToString();
             }
             catch (Exception ex) { _log($"DB read setting '{key}' failed: {ex.Message}", "ERROR"); return null; }
+        }
+
+        /// <summary>Synchronous setting read for window placement restore during startup (before the async init finishes).</summary>
+        public string? GetSettingSync(string key)
+        {
+            try
+            {
+                using var connection = OpenConnection();
+                var command = connection.CreateCommand();
+                command.CommandText = "SELECT Value FROM Settings WHERE Key = @key";
+                command.Parameters.AddWithValue("@key", key);
+                return command.ExecuteScalar()?.ToString();
+            }
+            catch (Exception ex) { _log($"DB read setting '{key}' failed: {ex.Message}", "ERROR"); return null; }
+        }
+
+        public void SaveSettingSync(string key, string value)
+        {
+            try
+            {
+                using var connection = OpenConnection();
+                var command = connection.CreateCommand();
+                command.CommandText = @"
+                    INSERT INTO Settings (Key, Value) VALUES (@key, @value)
+                    ON CONFLICT(Key) DO UPDATE SET Value = excluded.Value;";
+                command.Parameters.AddWithValue("@key", key);
+                command.Parameters.AddWithValue("@value", value);
+                command.ExecuteNonQuery();
+            }
+            catch (Exception ex) { _log($"DB save setting '{key}' failed: {ex.Message}", "ERROR"); }
         }
 
         public async Task SaveSettingAsync(string key, string value)
