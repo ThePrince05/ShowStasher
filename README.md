@@ -28,7 +28,7 @@ code and the shared `%APPDATA%\ShowStasher\Database.db` cache (including your TM
   poster rails (Trending, Recommended, Top rated, Recently added, Continue watching)
   and a filterable Movies / TV Series card grid
 - Detail page per title: backdrop, synopsis, genres, rating, cast, embedded YouTube
-  trailer (WebView2), season/episode list with TMDb episode titles, “More like this”
+  trailer (opens in your default browser), season/episode list with TMDb episode titles, “More like this”
 - Play opens the file in your default player (e.g. VLC); the Viewer never moves files
 - **Watch Later** — tap “＋ Watch Later” on any title's detail page (library or
   trending-not-owned) to save it; find everything under the Watch Later tab or the

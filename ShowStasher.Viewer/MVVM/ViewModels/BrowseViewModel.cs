@@ -81,6 +81,38 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         partial void OnGenreFilterChanged(string value) { if (!_applyingProgrammatic) ApplyFilters(); }
         partial void OnOnlyMatchedChanged(bool value) { if (!_applyingProgrammatic) ApplyFilters(); }
 
+        // TMDb splits genres differently per media type: movies get separate
+        // "Fantasy" and "Science Fiction", series get the combined
+        // "Sci-Fi & Fantasy". Exact matching made Fantasy filtering hide most
+        // series. These overlapping groups make Fantasy <-> Sci-Fi & Fantasy
+        // (and Science Fiction <-> Sci-Fi & Fantasy) match in both directions.
+        private static readonly string[][] GenreGroups =
+        {
+            new[] { "Fantasy", "Sci-Fi & Fantasy" },
+            new[] { "Science Fiction", "Sci-Fi", "Sci-Fi & Fantasy" },
+        };
+
+        public static bool GenreMatches(IEnumerable<string> titleGenres, string selectedGenre)
+        {
+            if (string.IsNullOrWhiteSpace(selectedGenre) ||
+                string.Equals(selectedGenre, "All", StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (titleGenres == null) return false;
+
+            var genres = titleGenres.ToList();
+            if (genres.Any(g => string.Equals(g, selectedGenre, StringComparison.OrdinalIgnoreCase)))
+                return true;
+
+            foreach (var group in GenreGroups)
+            {
+                bool selectedInGroup = group.Any(g => string.Equals(g, selectedGenre, StringComparison.OrdinalIgnoreCase));
+                if (!selectedInGroup) continue;
+                if (genres.Any(g => group.Any(a => string.Equals(a, g, StringComparison.OrdinalIgnoreCase))))
+                    return true;
+            }
+            return false;
+        }
+
         public void RefreshGenres()
         {
             var genres = _owner.LibrarySnapshot()
@@ -100,6 +132,11 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                     GenreFilter = "All";
                 else if (selected != GenreFilter)
                     GenreFilter = selected;
+
+                // Newly enriched titles gained genres since the current results
+                // were computed - recompute so they appear under the active filter
+                // without the user having to touch it again.
+                ApplyFilters();
             });
         }
 
@@ -114,7 +151,10 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
             if (OnlyMatched) query = query.Where(t => t.TmdbId.HasValue);
 
             if (!string.IsNullOrWhiteSpace(GenreFilter) && GenreFilter != "All")
-                query = query.Where(t => t.Genres.Contains(GenreFilter, StringComparer.OrdinalIgnoreCase));
+            {
+                string selected = GenreFilter;
+                query = query.Where(t => GenreMatches(t.Genres, selected));
+            }
 
             if (!string.IsNullOrWhiteSpace(SearchText))
             {

@@ -100,7 +100,7 @@ ShowStasher.Viewer/
     MainWindow.xaml(.cs)        top bar (logo SEARCH nav Settings) + ContentControl
     HomeView.xaml               hero banner + horizontal poster rails
     BrowseView.xaml             filter bar + WrapPanel card grid + "Load more"
-    DetailView.xaml             backdrop hero, meta, cast row, WebView2 trailer,
+    DetailView.xaml             backdrop hero, meta, cast row, trailer (default browser),
                                 episode list, more-like-this rail
     SettingsWindow.xaml(.cs)    Movies/TV roots, TMDb key, Rescan
     MatchPickerWindow.xaml(.cs) manual TMDb match fallback (search -> pick candidate)
@@ -198,7 +198,15 @@ placeholder (`Assets/Images/placeholder.png`) until then.
   culture silently fails on comma-decimal locales (en-ZA); (2) the header drag handler
   must ignore presses that started on a `ButtonBase`, or it steals caption/nav clicks.
 - Browse grid is **paged** (96 cards/page, "Load more") — the library is ~2,400 titles;
-  a virtualised WrapPanel over all of them decodes too many posters at once.
+  a virtualised WrapPanel over all of them decodes too many posters at once. Genre
+  matching aliases TMDb's split vocabulary (`BrowseViewModel.GenreMatches`): movies use
+  "Fantasy"/"Science Fiction", series use combined "Sci-Fi & Fantasy" — each matches
+  the other direction. `RefreshGenres` reapplies filters after enrichment so newly
+  matched titles appear under the active genre without re-touching it.
+- Mouse wheel over a horizontal rail (Home/Detail) is redirected to the page
+  scroller (`PreviewMouseWheel` in HomeView/DetailView code-behind) — otherwise the
+  rail's internal ScrollViewer swallows ticks and the page won't scroll. Rails use
+  `ThinHorizontalScrollBar` (organiser-style pill thumb) via `PosterRail` resources.
 - Poster `BitmapImage` uses `DecodePixelWidth=200`, `CacheOption=OnLoad`, loaded from the
   local image cache; downloads happen only for displayed cards on a dedicated,
   unthrottled image HTTP client (the TMDb API throttle must not gate image CDN calls).
@@ -210,14 +218,11 @@ placeholder (`Assets/Images/placeholder.png`) until then.
 - **Crash hardening:** `App` installs Dispatcher/AppDomain/UnobservedTask handlers that
   log to `%APPDATA%\ShowStasher\viewer-errors.log` (and mark handled) so background
   faults don't kill the app; check that log first when a user reports a crash.
-  Known gotcha fixed here: **never bind `WebView2.Source`** — WPF binding deactivation
-  pushes null into it on unload and WebView2 throws `NotImplementedException`
-  mid-layout (the old "random crash when leaving a detail page"). The VM exposes a
-  non-null `about:blank`-default `TrailerUri`; `DetailView` code-behind applies it
-  imperatively once CoreWebView2 is ready (single shared init task).
-- Trailer: `Microsoft.Web.WebView2` navigated to
-  `https://www.youtube.com/embed/{key}?autoplay=1&rel=0` when expanded, `about:blank`
-  when collapsed. If WebView2 runtime init fails, fall back to opening YouTube in browser.
+  Known gotcha that led here: binding `WebView2.Source` threw
+  `NotImplementedException` mid-layout when WPF pushed null into it on unload (the
+  old "random crash when leaving a detail page"). Trailers now open directly in the
+  user's default browser via `PlaybackService.OpenUrl` (shell association, e.g.
+  Brave) and the WebView2 dependency has been removed entirely.
 - Play = `ProcessStartInfo(UseShellExecute=true)` on the media file (default player/VLC).
 
 ## 7. Conventions for whoever continues
@@ -252,6 +257,9 @@ placeholder (`Assets/Images/placeholder.png`) until then.
       launches from the shortcut with the correct icon (shell-icon extraction at
       16px/32px). Win11 taskbar pin itself needs the one-time right-click on the
       running app's taskbar icon (no programmatic verb exists).
+- [x] Wheel-over-rail page scrolling (Home/Detail), thin horizontal rail scrollbar,
+      genre alias matching (Fantasy now includes "Sci-Fi & Fantasy" series — 168 live),
+      and trailers opening in the default browser (WebView2 removed entirely).
 - [x] Watch Later: detail-page toggle (library + candidate titles), Watch Later page
       with remove buttons, Home preview rail, `WatchLater` DB table. Poster reliability
       rework (retry-on-failure via `PosterLoadedUrl`, shared placeholder, separate

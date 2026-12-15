@@ -33,13 +33,11 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         private CancellationTokenSource? _loadCts;
         private Dictionary<int, string> _episodeTitles = new();
 
-        [ObservableProperty] private string _trailerButtonText = "▶ Trailer";
-        [ObservableProperty] private bool _trailerVisible;
+        // Trailers open in the user's default browser (shell association, e.g.
+        // Brave) - no embedded WebView2 any more. (Binding WebView2.Source used
+        // to throw on unload when WPF pushed null into it; see SCHEMA §6.)
+        public string TrailerButtonText => "▶ Trailer";
 
-        // WebView2 throws NotImplementedException if Source is ever set to null
-        // (binding activation during navigate-away did exactly that -> crash).
-        // Use about:blank as the neutral value instead of null.
-        [ObservableProperty] private Uri _trailerUri = new Uri("about:blank");
         [ObservableProperty] private string _playButtonText = "▶ Play";
         [ObservableProperty] private int? _selectedSeason;
         [ObservableProperty] private bool _isSeries;
@@ -142,23 +140,15 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         }
 
         [RelayCommand]
-        private void ToggleTrailer()
+        private void OpenTrailerInBrowser()
         {
             if (Title == null || string.IsNullOrWhiteSpace(Title.TrailerYouTubeKey))
             {
                 _owner.StatusText = "No trailer found on TMDb for this title yet.";
                 return;
             }
-            TrailerVisible = !TrailerVisible;
-            TrailerUri = TrailerVisible
-                ? new Uri($"https://www.youtube.com/embed/{Title.TrailerYouTubeKey}?autoplay=1&rel=0")
-                : new Uri("about:blank");
-            TrailerButtonText = TrailerVisible ? "■ Close trailer" : "▶ Trailer";
-        }
-
-        [RelayCommand]
-        private void OpenTrailerInBrowser() =>
             PlaybackService.OpenUrl(TrailerUrl, (m, l) => _owner.StatusText = m);
+        }
 
         [RelayCommand]
         private async Task RematchAsync()
@@ -239,9 +229,6 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                 ? $"On disk: {title.FolderPath}"
                 : string.Empty;
             IsMatched = title.IsMatched || title.TmdbId.HasValue;
-            TrailerVisible = false;
-            TrailerUri = new Uri("about:blank");
-            TrailerButtonText = "▶ Trailer";
             PlayButtonText = title.Type == "Series" ? "▶ Play first episode" : "▶ Play";
 
             // Enrich on demand if this title has not been matched yet.

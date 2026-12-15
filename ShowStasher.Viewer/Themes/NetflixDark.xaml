@@ -346,8 +346,44 @@
         </Button>
     </DataTemplate>
 
+    <!-- Thin horizontal scrollbar for poster rails: same organiser language as
+         ThinScrollBar (transparent track, pill thumb #475569) rotated 90 degrees.
+         The MahApps default horizontal bar is tall and blue-grey - "off" next to cards. -->
+    <Style x:Key="ThinHorizontalScrollBar" TargetType="ScrollBar">
+        <Setter Property="Height" Value="12" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ScrollBar">
+                    <Grid Background="Transparent">
+                        <Track x:Name="PART_Track" IsDirectionReversed="False">
+                            <Track.DecreaseRepeatButton>
+                                <RepeatButton Command="ScrollBar.PageLeftCommand" Background="Transparent" BorderThickness="0" IsTabStop="False" />
+                            </Track.DecreaseRepeatButton>
+                            <Track.Thumb>
+                                <Thumb>
+                                    <Thumb.Template>
+                                        <ControlTemplate TargetType="Thumb">
+                                            <Border Margin="2" CornerRadius="3" Background="{StaticResource NdScrollThumb}" />
+                                        </ControlTemplate>
+                                    </Thumb.Template>
+                                </Thumb>
+                            </Track.Thumb>
+                            <Track.IncreaseRepeatButton>
+                                <RepeatButton Command="ScrollBar.PageRightCommand" Background="Transparent" BorderThickness="0" IsTabStop="False" />
+                            </Track.IncreaseRepeatButton>
+                        </Track>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- Horizontal poster rail (Home rows, More-like-this) -->
     <Style x:Key="PosterRail" TargetType="ListBox">
+        <Style.Resources>
+            <Style TargetType="ScrollBar" BasedOn="{StaticResource ThinHorizontalScrollBar}" />
+        </Style.Resources>
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Visible" />
