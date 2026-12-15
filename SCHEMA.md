@@ -23,8 +23,10 @@ dotnet test  "D:\Projects\Visual Studio\ShowStasher\Code\ShowStasher.sln"
 Target framework for all projects: `net8.0-windows10.0.17763.0`, WPF, `PlatformTarget=x86` (matches original).
 
 **Viewer icon & shortcuts:** `ShowStasher.Viewer` embeds `Assets/Images/app.ico`
-(`<ApplicationIcon>`; regenerated multi-size 16–128 from the organiser's 128px logo
-frame with proper downscales — the original `top-image 2.ico` 32px frame is blurry).
+(`<ApplicationIcon>`; a Viewer-specific variant of the organiser logo — dark navy
+tile, striped clapper, blue play-button badge — drawn at 512px and packed as
+multi-size 16–256 PNG frames; the organiser's own `top-image 2.ico` small frames
+are blurry). `Assets/Images/viewer-logo.png` (256px) is the matching header logo.
 `scripts/pin-viewer-taskbar.ps1` builds Release and creates Desktop + Start Menu +
 taskbar-pins-folder shortcuts to the stable Release exe path. Windows 11 has no
 programmatic "Pin to taskbar" verb for shortcuts: to do the final pin, launch the
@@ -82,7 +84,8 @@ ShowStasher.Viewer/
                                 records playback history
   Themes/NetflixDark.xaml       ShowStasher dark palette (see §6) + card/rail templates,
                                 TitleBarButton chrome styles, thin-scroll styles
-  Assets/Images/top-image.png   copied from organiser for the header icon
+  Assets/Images/app.ico         Viewer variant icon (navy tile + play badge), multi-size
+  Assets/Images/viewer-logo.png matching header logo (256px PNG)
   MVVM/ViewModels/
     MainViewModel.cs            shell: navigation (Home/Movies/TV), search, scan+enrich
                                 orchestration, status/progress, settings persistence
@@ -243,7 +246,8 @@ placeholder (`Assets/Images/placeholder.png`) until then.
       your library" rail (`GetTrendingSplitAsync`); verified live: of 40 trending titles,
       4 owned / 35 not-owned, and a not-owned card opens a metadata-only detail page
       (e.g. *Avengers: Doomsday* — banner shown, Play/Open-folder/episodes hidden).
-- [x] App icon embedded (regenerated crisp multi-size `app.ico`) and Desktop/Start/taskbar
+- [x] App icon embedded (Viewer-specific navy/play-badge variant, crisp multi-size
+      `app.ico`, also used as the header logo) and Desktop/Start/taskbar
       shortcuts created by `scripts/pin-viewer-taskbar.ps1`; verified the Release exe
       launches from the shortcut with the correct icon (shell-icon extraction at
       16px/32px). Win11 taskbar pin itself needs the one-time right-click on the
