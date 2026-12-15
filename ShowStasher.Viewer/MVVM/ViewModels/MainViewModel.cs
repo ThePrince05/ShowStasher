@@ -26,6 +26,18 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         private CancellationTokenSource? _enrichCts;
         private bool _initialized;
 
+        // Navigation history for the detail page's Back button: every page
+        // transition records where we came from (view + nav selection + detail
+        // title + scroll offset) so Back returns to the PREVIOUS window
+        // (Movies grid, Watch Later, previous title's detail...) instead of
+        // always dumping the user on Home.
+        private readonly Stack<NavEntry> _backStack = new();
+        private bool _isNavigatingBack;
+
+        private sealed record NavEntry(object View, string SelectedNav, LibraryTitle? DetailTitle, double ScrollOffset);
+
+        public bool CanGoBack => _backStack.Count > 0;
+
         [ObservableProperty] private object? _currentView;
         [ObservableProperty] private string _searchText = string.Empty;
         [ObservableProperty] private string _statusText = "Starting…";
@@ -77,7 +89,11 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
             if (!_initialized) return;
             Browse.SearchText = value;
             if (SelectedNav != "Search") SelectedNav = "Search";
-            if (!ReferenceEquals(CurrentView, Browse)) CurrentView = Browse;
+            if (!ReferenceEquals(CurrentView, Browse))
+            {
+                PushCurrentIfChanged(Browse);
+                CurrentView = Browse;
+            }
         }
 
         private async Task InitializeAsync()
@@ -457,6 +473,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         public void OpenTitle(LibraryTitle? title)
         {
             if (title == null) return;
+            PushCurrent();
             SelectedNav = string.Empty;
             CurrentView = Detail;
             _ = OpenDetailSafeAsync(() => Detail.LoadAsync(title));
@@ -466,9 +483,80 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         public void OpenCandidate(TmdbCandidate? candidate)
         {
             if (candidate == null) return;
+            PushCurrent();
             SelectedNav = string.Empty;
             CurrentView = Detail;
             _ = OpenDetailSafeAsync(() => Detail.LoadCandidateAsync(candidate));
+        }
+
+        private NavEntry CaptureCurrent()
+        {
+            double offset = CurrentView switch
+            {
+                HomeViewModel h => h.ScrollOffset,
+                BrowseViewModel b => b.ScrollOffset,
+                WatchLaterViewModel w => w.ScrollOffset,
+                DetailViewModel d => d.ScrollOffset,
+                _ => 0,
+            };
+            LibraryTitle? detailTitle = CurrentView is DetailViewModel dvm ? dvm.Title : null;
+            return new NavEntry(CurrentView!, SelectedNav, detailTitle, offset);
+        }
+
+        private void PushCurrent()
+        {
+            if (_isNavigatingBack) return;
+            _backStack.Push(CaptureCurrent());
+            OnPropertyChanged(nameof(CanGoBack));
+        }
+
+        private void PushCurrentIfChanged(object targetView)
+        {
+            if (_isNavigatingBack) return;
+            if (ReferenceEquals(CurrentView, targetView)) return;
+            PushCurrent();
+        }
+
+        /// <summary>Returns to the previous window (and previous detail title, if any).</summary>
+        [RelayCommand]
+        private void GoBack()
+        {
+            if (_backStack.Count == 0)
+            {
+                SelectedNav = "Home";
+                CurrentView = Home;
+                return;
+            }
+
+            var entry = _backStack.Pop();
+            _isNavigatingBack = true;
+            try
+            {
+                SelectedNav = entry.SelectedNav;
+                CurrentView = entry.View;
+                switch (entry.View)
+                {
+                    case HomeViewModel home:
+                        home.ScrollOffset = entry.ScrollOffset;
+                        break;
+                    case BrowseViewModel browse:
+                        browse.ScrollOffset = entry.ScrollOffset;
+                        break;
+                    case WatchLaterViewModel watchLater:
+                        watchLater.ScrollOffset = entry.ScrollOffset;
+                        _ = watchLater.RefreshAsync();
+                        break;
+                    case DetailViewModel detail:
+                        if (entry.DetailTitle != null)
+                            _ = OpenDetailSafeAsync(() => detail.LoadAsync(entry.DetailTitle));
+                        break;
+                }
+            }
+            finally
+            {
+                _isNavigatingBack = false;
+                OnPropertyChanged(nameof(CanGoBack));
+            }
         }
 
         // Fire-and-forget detail loads must never surface as unobserved faults.
@@ -482,6 +570,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         [RelayCommand]
         private async Task GoWatchLaterAsync()
         {
+            PushCurrentIfChanged(WatchLater);
             SelectedNav = "WatchLater";
             CurrentView = WatchLater;
             await WatchLater.RefreshAsync();
@@ -490,6 +579,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         [RelayCommand]
         private void GoHome()
         {
+            PushCurrentIfChanged(Home);
             SelectedNav = "Home";
             CurrentView = Home;
             _ = Home.RefreshAsync();
@@ -498,6 +588,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         [RelayCommand]
         private void GoMovies()
         {
+            PushCurrentIfChanged(Browse);
             SelectedNav = "Movies";
             Browse.SetTypeFilter("Movie");
             CurrentView = Browse;
@@ -506,6 +597,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         [RelayCommand]
         private void GoTv()
         {
+            PushCurrentIfChanged(Browse);
             SelectedNav = "TV";
             Browse.SetTypeFilter("Series");
             CurrentView = Browse;

@@ -10,7 +10,8 @@
             </StackPanel>
         </Border>
 
-        <ScrollViewer Style="{StaticResource ThinScrollViewer}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <ScrollViewer x:Name="WatchLaterScroller" Style="{StaticResource ThinScrollViewer}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                      Loaded="OnLoaded" ScrollChanged="OnScrollChanged">
             <StackPanel Margin="18,16,18,24">
                 <StackPanel Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVisibility}}" Margin="30,40,30,0">
                     <TextBlock Text="Nothing here yet" Foreground="{StaticResource NdText}" FontFamily="Inter" FontSize="18" FontWeight="Bold" />

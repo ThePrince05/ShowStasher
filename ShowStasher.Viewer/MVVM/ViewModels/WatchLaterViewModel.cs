@@ -12,6 +12,8 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
     {
         private readonly MainViewModel _owner;
 
+        [ObservableProperty] private double _scrollOffset;
+
         public ObservableCollection<WatchLaterCardItem> Items { get; } = new();
 
         public bool HasItems => Items.Count > 0;

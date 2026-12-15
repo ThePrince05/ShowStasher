@@ -1,3 +1,4 @@
+using ShowStasher.Viewer.MVVM.ViewModels;
 using System;
 using System.Windows;
 using System.Windows.Controls;
@@ -9,6 +10,14 @@ namespace ShowStasher.Viewer.MVVM.Views
     public partial class DetailView : System.Windows.Controls.UserControl
     {
         public DetailView() => InitializeComponent();
+
+        // Capture only: returning to a detail title starts at the top, but the
+        // outgoing title's offset is recorded in the back-stack entry.
+        private void OnScrollChanged(object sender, ScrollChangedEventArgs e)
+        {
+            if (DataContext is DetailViewModel vm)
+                vm.ScrollOffset = e.VerticalOffset;
+        }
 
         // Same rail wheel-redirect as Home: ticks starting over the cast rail or
         // "More like this" rail must scroll the page, not vanish into the rail's

@@ -50,6 +50,8 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         private readonly MainViewModel _owner;
         private bool _refreshing;
 
+        [ObservableProperty] private double _scrollOffset;
+
         [ObservableProperty] private LibraryTitle? _hero;
         [ObservableProperty] private ImageSource? _heroBackdropImage;
         [ObservableProperty] private string _heroSynopsis = string.Empty;

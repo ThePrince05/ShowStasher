@@ -45,6 +45,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         [ObservableProperty] private bool _showEpisodes;
         [ObservableProperty] private string _diskPathText = string.Empty;
         [ObservableProperty] private bool _isInWatchLater;
+        [ObservableProperty] private double _scrollOffset;
 
         public string WatchLaterButtonText => IsInWatchLater ? "✓ In Watch Later" : "＋ Watch Later";
 
@@ -74,7 +75,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         private void OpenTitle(LibraryTitle? title) => _owner.OpenTitle(title);
 
         [RelayCommand]
-        private void Back() => _owner.GoHomeCommand.Execute(null);
+        private void Back() => _owner.GoBackCommand.Execute(null);
 
         [RelayCommand]
         private async Task PlayMainAsync()
@@ -217,6 +218,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
             }
 
             Title = title;
+            ScrollOffset = 0;
 
             try
             {

@@ -33,7 +33,8 @@
             </DockPanel>
         </Border>
 
-        <ScrollViewer Style="{StaticResource ThinScrollViewer}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <ScrollViewer x:Name="BrowseScroller" Style="{StaticResource ThinScrollViewer}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                      Loaded="OnLoaded" ScrollChanged="OnScrollChanged">
             <StackPanel Margin="18,16,18,24">
                 <ItemsControl ItemsSource="{Binding Items}" ItemTemplate="{StaticResource PosterCardTemplate}">
                     <ItemsControl.ItemsPanel>

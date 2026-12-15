@@ -3,7 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              Background="{StaticResource NdBg}">
     <ScrollViewer x:Name="HomeScroller" Style="{StaticResource ThinScrollViewer}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                  PreviewMouseWheel="OnPreviewMouseWheel">
+                  PreviewMouseWheel="OnPreviewMouseWheel" Loaded="OnLoaded" ScrollChanged="OnScrollChanged">
         <StackPanel>
 
             <!-- Hero -->

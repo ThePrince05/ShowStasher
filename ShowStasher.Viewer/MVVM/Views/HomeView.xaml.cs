@@ -1,3 +1,4 @@
+using ShowStasher.Viewer.MVVM.ViewModels;
 using System;
 using System.Windows;
 using System.Windows.Controls;
@@ -9,6 +10,19 @@ namespace ShowStasher.Viewer.MVVM.Views
     public partial class HomeView : System.Windows.Controls.UserControl
     {
         public HomeView() => InitializeComponent();
+
+        // Restore/remember scroll position across navigation (Back button).
+        private void OnLoaded(object sender, RoutedEventArgs e)
+        {
+            if (DataContext is HomeViewModel vm && vm.ScrollOffset > 0)
+                HomeScroller.ScrollToVerticalOffset(vm.ScrollOffset);
+        }
+
+        private void OnScrollChanged(object sender, ScrollChangedEventArgs e)
+        {
+            if (DataContext is HomeViewModel vm)
+                vm.ScrollOffset = e.VerticalOffset;
+        }
 
         // Mouse-wheel over a horizontal poster rail was swallowed by the rail's
         // own (horizontal) ScrollViewer, so the page wouldn't scroll down while

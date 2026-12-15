@@ -26,6 +26,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         [ObservableProperty] private bool _animeOnly;
         [ObservableProperty] private bool _onlyMatched;
         [ObservableProperty] private string _statusLine = string.Empty;
+        [ObservableProperty] private double _scrollOffset;
 
         public ObservableCollection<LibraryTitle> Items { get; } = new();
         public ObservableCollection<string> GenresAvailable { get; } = new() { "All" };

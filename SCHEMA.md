@@ -87,8 +87,9 @@ ShowStasher.Viewer/
   Assets/Images/app.ico         Viewer variant icon (navy tile + play badge), multi-size
   Assets/Images/viewer-logo.png matching header logo (256px PNG)
   MVVM/ViewModels/
-    MainViewModel.cs            shell: navigation (Home/Movies/TV), search, scan+enrich
-                                orchestration, status/progress, settings persistence
+    MainViewModel.cs            shell: navigation (Home/Movies/TV/WatchLater/Detail with
+                                a back-stack), search, scan+enrich orchestration,
+                                status/progress, settings persistence
     HomeViewModel.cs            hero + rows (Trending owned / Trending not-owned /
                                 Recommended / Recently added / Continue watching / Top rated)
     BrowseViewModel.cs          filter (type/genre/search/sort) + paging (96/page)
@@ -197,6 +198,14 @@ placeholder (`Assets/Images/placeholder.png`) until then.
   only the skin is ShowStasher's. MainWindow uses the organiser's custom chrome:
   borderless window, 50px header with `top-image.png` icon + min/max/close
   `TitleBarButton`s, 35px footer. No light mode in Viewer (organiser keeps its own).
+- **Navigation history**: `MainViewModel` keeps a back-stack of
+  `(view, SelectedNav, detail title, scroll offset)` entries. Every transition
+  (`GoHome/GoMovies/GoTv/GoWatchLater`, search-to-Browse, `OpenTitle/OpenCandidate`
+  — including detail→detail via "More like this") pushes the current entry first;
+  the detail page's Back button pops it via `GoBackCommand` (falling back to Home
+  only when the stack is empty). Home/Browse/WatchLater views restore their
+  `ScrollOffset` on `Loaded` and record it on `ScrollChanged`; Detail captures its
+  offset into the entry but a revisited title opens at the top.
 - **Window placement**: first run sizes to 92% of `SystemParameters.WorkArea` centred
   (a fixed 1420×880 at >100% scaling overflows the screen and pushes the caption
   buttons off-edge). Position/size/maximised are persisted (`ViewerWindow*` settings,
