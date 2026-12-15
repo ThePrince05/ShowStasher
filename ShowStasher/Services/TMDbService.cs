@@ -24,13 +24,23 @@ namespace ShowStasher.Services
         private readonly Action<string, AppLogLevel> _log;
         private readonly SqliteDbService _dbService;
         private readonly IMetadataSelectionService _selectionService;
+        private readonly ApiHttpClient _api;
 
-        public TMDbService(string apiKey, SqliteDbService cache, Action<string, AppLogLevel> log, IMetadataSelectionService selectionService)
+        public TMDbService(
+            string apiKey,
+            SqliteDbService cache,
+            Action<string, AppLogLevel> log,
+            IMetadataSelectionService selectionService,
+            ApiHttpClient? apiClient = null)
         {
             _apiKey = apiKey;
             _dbService = cache;
             _log = log;
             _selectionService = selectionService;
+
+            // TMDb allows roughly 50 requests per second per IP. Stay well below it
+            // and share one keep-alive connection pool through the whole session.
+            _api = apiClient ?? new ApiHttpClient(log, new ApiThrottle(25, TimeSpan.FromSeconds(1)));
         }
 
         public async Task<MediaMetadata?> GetSeriesMetadataAsync(string title, int? season = null, int? episode = null)
@@ -71,13 +81,11 @@ namespace ShowStasher.Services
                 try
                 {
                     string seriesUrl = $"https://api.themoviedb.org/3/tv/{tvId}?api_key={_apiKey}";
-                    _log($"Fetching series metadata from {seriesUrl}", AppLogLevel.Info);
+                    _log($"Fetching series metadata from {RedactUrl(seriesUrl)}", AppLogLevel.Info);
 
-                    using var client = new HttpClient();
-                    var seriesResponse = await client.GetAsync(seriesUrl);
-                    seriesResponse.EnsureSuccessStatusCode();
-                    var seriesJson = await seriesResponse.Content.ReadAsStringAsync();
-                    var seriesData = JObject.Parse(seriesJson);
+                    ApiResponse seriesResponse = await _api.GetStringAsync(seriesUrl);
+                    seriesResponse.EnsureSuccess();
+                    var seriesData = JObject.Parse(seriesResponse.Body);
 
                     seriesDisplayTitle = seriesData["name"]?.ToString() ?? title;
                     string seriesOverview = seriesData["overview"]?.ToString() ?? "";
@@ -92,17 +100,20 @@ namespace ShowStasher.Services
                             seriesRating = (int)Math.Round(voteAvg * 10);
                     }
 
-                    var cast = await GetCastAsync("tv", tvId.Value);
-                    var pgRating = await GetPgRatingAsync(tvId.Value, isMovie: false);
+                    // Cast and certification are independent; fetch them side by side.
+                    Task<string> castTask = GetCastAsync("tv", tvId.Value);
+                    Task<string> pgTask = GetPgRatingAsync(tvId.Value, isMovie: false);
 
                     string seasonUrl = $"https://api.themoviedb.org/3/tv/{tvId}/season/{season}?api_key={_apiKey}";
-                    _log($"Fetching season metadata from {seasonUrl}", AppLogLevel.Info);
+                    _log($"Fetching season metadata from {RedactUrl(seasonUrl)}", AppLogLevel.Info);
 
-                    var response = await client.GetAsync(seasonUrl);
-                    response.EnsureSuccessStatusCode();
-                    var json = await response.Content.ReadAsStringAsync();
-                    var seasonData = JObject.Parse(json);
+                    ApiResponse response = await _api.GetStringAsync(seasonUrl);
+                    response.EnsureSuccess();
+                    var seasonData = JObject.Parse(response.Body);
                     var episodes = seasonData["episodes"] as JArray;
+
+                    var cast = await castTask;
+                    var pgRating = await pgTask;
 
                     if (episodes != null)
                     {
@@ -170,15 +181,12 @@ namespace ShowStasher.Services
             {
                 try
                 {
-                    using var client = new HttpClient();
-
                     string epUrl = $"https://api.themoviedb.org/3/tv/{tvId}/season/{season}/episode/{episode}?api_key={_apiKey}";
-                    _log($"Fetching individual episode metadata from {epUrl}", AppLogLevel.Info);
+                    _log($"Fetching individual episode metadata from {RedactUrl(epUrl)}", AppLogLevel.Info);
 
-                    var epResponse = await client.GetAsync(epUrl);
-                    epResponse.EnsureSuccessStatusCode();
-                    var epJson = await epResponse.Content.ReadAsStringAsync();
-                    var ep = JObject.Parse(epJson);
+                    ApiResponse epResponse = await _api.GetStringAsync(epUrl);
+                    epResponse.EnsureSuccess();
+                    var ep = JObject.Parse(epResponse.Body);
 
                     var epTitle = ep["name"]?.ToString() ?? "";
                     if (string.IsNullOrWhiteSpace(epTitle))
@@ -189,10 +197,9 @@ namespace ShowStasher.Services
 
                     // Fetch series details for synopsis/poster
                     var seriesUrl = $"https://api.themoviedb.org/3/tv/{tvId}?api_key={_apiKey}";
-                    var seriesResponse = await client.GetAsync(seriesUrl);
-                    seriesResponse.EnsureSuccessStatusCode();
-                    var seriesJson = await seriesResponse.Content.ReadAsStringAsync();
-                    var seriesData = JObject.Parse(seriesJson);
+                    ApiResponse seriesResponse = await _api.GetStringAsync(seriesUrl);
+                    seriesResponse.EnsureSuccess();
+                    var seriesData = JObject.Parse(seriesResponse.Body);
 
                     string seriesOverview = seriesData["overview"]?.ToString() ?? "";
                     string posterPath = seriesData["poster_path"]?.ToString();
@@ -254,14 +261,11 @@ namespace ShowStasher.Services
 
             try
             {
-                using var client = new HttpClient();
-
                 var searchUrl = $"https://api.themoviedb.org/3/search/movie?api_key={_apiKey}&query={Uri.EscapeDataString(title)}";
-                var searchResponse = await client.GetAsync(searchUrl);
-                searchResponse.EnsureSuccessStatusCode();
+                ApiResponse searchResponse = await _api.GetStringAsync(searchUrl);
+                searchResponse.EnsureSuccess();
 
-                var searchJson = await searchResponse.Content.ReadAsStringAsync();
-                var searchObj = JObject.Parse(searchJson);
+                var searchObj = JObject.Parse(searchResponse.Body);
                 var results = searchObj["results"] as JArray;
 
                 if (results == null || !results.Any())
@@ -291,23 +295,25 @@ namespace ShowStasher.Services
                 }
 
                 var detailsUrl = $"https://api.themoviedb.org/3/movie/{selectedId}?api_key={_apiKey}";
-                _log($"Fetching details from {detailsUrl}", AppLogLevel.Action);
+                _log($"Fetching details from {RedactUrl(detailsUrl)}", AppLogLevel.Action);
 
-                var detailsResponse = await client.GetAsync(detailsUrl);
+                ApiResponse detailsResponse = await _api.GetStringAsync(detailsUrl);
                 if (detailsResponse.StatusCode == HttpStatusCode.NotFound)
                 {
                     _log($"Movie details not found (404) for ID {selectedId}", AppLogLevel.Warning);
                     return null;
                 }
-                detailsResponse.EnsureSuccessStatusCode();
+                detailsResponse.EnsureSuccess();
 
-                var detailsJson = await detailsResponse.Content.ReadAsStringAsync();
-                var obj = JObject.Parse(detailsJson);
+                var obj = JObject.Parse(detailsResponse.Body);
 
                 string? releaseDateStr = obj["release_date"]?.ToString();
                 int? parsedYear = DateTime.TryParse(releaseDateStr, out var dt) ? dt.Year : null;
                 double? rating = obj["vote_average"]?.ToObject<double>();
                 string posterPath = obj["poster_path"]?.ToString();
+
+                Task<string> castTask = GetCastAsync("movie", selectedId.Value);
+                Task<string> pgTask = GetPgRatingAsync(selectedId.Value, isMovie: true);
 
                 var metadata = new MediaMetadata
                 {
@@ -315,10 +321,10 @@ namespace ShowStasher.Services
                     Title = obj["title"]?.ToString() ?? title,
                     Type = "Movie",
                     Synopsis = obj["overview"]?.ToString() ?? "",
-                    Cast = await GetCastAsync("movie", selectedId.Value),
+                    Cast = await castTask,
                     PosterUrl = !string.IsNullOrWhiteSpace(posterPath) ? $"https://image.tmdb.org/t/p/w500{posterPath}" : "",
                     Year = parsedYear,
-                    PG = await GetPgRatingAsync(selectedId.Value, isMovie: true),
+                    PG = await pgTask,
                     Rating = rating.HasValue ? (int)Math.Round(rating.Value * 10) : null
                 };
 
@@ -343,18 +349,15 @@ namespace ShowStasher.Services
 
             try
             {
-                using var client = new HttpClient();
-
                 if (type?.Equals("Movie", StringComparison.OrdinalIgnoreCase) == true)
                 {
                     string url = $"https://api.themoviedb.org/3/search/movie?api_key={_apiKey}&query={Uri.EscapeDataString(title)}";
                     if (year.HasValue)
                         url += $"&year={year.Value}";
 
-                    var response = await client.GetAsync(url);
-                    response.EnsureSuccessStatusCode();
-                    var json = await response.Content.ReadAsStringAsync();
-                    var obj = JObject.Parse(json);
+                    ApiResponse response = await _api.GetStringAsync(url);
+                    response.EnsureSuccess();
+                    var obj = JObject.Parse(response.Body);
                     var results = obj["results"] as JArray;
 
                     return results?.FirstOrDefault()?["title"]?.ToString() ?? title;
@@ -365,10 +368,9 @@ namespace ShowStasher.Services
                     if (year.HasValue)
                         url += $"&first_air_date_year={year.Value}";
 
-                    var response = await client.GetAsync(url);
-                    response.EnsureSuccessStatusCode();
-                    var json = await response.Content.ReadAsStringAsync();
-                    var obj = JObject.Parse(json);
+                    ApiResponse response = await _api.GetStringAsync(url);
+                    response.EnsureSuccess();
+                    var obj = JObject.Parse(response.Body);
                     var results = obj["results"] as JArray;
 
                     return results?.FirstOrDefault()?["name"]?.ToString() ?? title;
@@ -388,17 +390,11 @@ namespace ShowStasher.Services
 
         public async Task<bool> DownloadPosterAsync(string url, string savePath)
         {
-            var handler = new HttpClientHandler
-            {
-                SslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13
-            };
-            using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) };
-
             try
             {
                 _log($"Starting poster download from {url}", AppLogLevel.Action);
 
-                var data = await client.GetByteArrayAsync(url);
+                var data = await _api.GetByteArrayAsync(url);
                 await File.WriteAllBytesAsync(savePath, data);
 
                 _log($"Poster saved to {Path.GetDirectoryName(savePath)}", AppLogLevel.Success);
@@ -427,15 +423,13 @@ namespace ShowStasher.Services
             _log($"Searching TV series: '{title}'", AppLogLevel.Action);
 
             var searchUrl = $"https://api.themoviedb.org/3/search/tv?api_key={_apiKey}&query={Uri.EscapeDataString(title)}";
-            using var client = new HttpClient();
 
             try
             {
-                var searchResponse = await client.GetAsync(searchUrl);
-                searchResponse.EnsureSuccessStatusCode();
+                ApiResponse searchResponse = await _api.GetStringAsync(searchUrl);
+                searchResponse.EnsureSuccess();
 
-                var json = await searchResponse.Content.ReadAsStringAsync();
-                var results = JObject.Parse(json)["results"] as JArray;
+                var results = JObject.Parse(searchResponse.Body)["results"] as JArray;
 
                 if (results == null || !results.Any())
                 {
@@ -492,6 +486,10 @@ namespace ShowStasher.Services
                         .Trim();
         }
 
+        /// <summary>Keeps the API key out of the visible log.</summary>
+        private static string RedactUrl(string url) =>
+            Regex.Replace(url, @"api_key=[^&]+", "api_key=***");
+
 
         private async Task<string> GetPgRatingAsync(int tmdbId, bool isMovie)
         {
@@ -499,16 +497,14 @@ namespace ShowStasher.Services
                 ? $"https://api.themoviedb.org/3/movie/{tmdbId}/release_dates?api_key={_apiKey}"
                 : $"https://api.themoviedb.org/3/tv/{tmdbId}/content_ratings?api_key={_apiKey}";
 
-            _log($"Fetching PG rating from {(isMovie ? "movie" : "TV")} endpoint: {endpoint}", AppLogLevel.Action);
+            _log($"Fetching PG rating from {(isMovie ? "movie" : "TV")} endpoint: {RedactUrl(endpoint)}", AppLogLevel.Action);
 
             try
             {
-                using var client = new HttpClient();
-                var response = await client.GetAsync(endpoint);
-                response.EnsureSuccessStatusCode();
+                ApiResponse response = await _api.GetStringAsync(endpoint);
+                response.EnsureSuccess();
 
-                var json = await response.Content.ReadAsStringAsync();
-                var obj = JObject.Parse(json);
+                var obj = JObject.Parse(response.Body);
 
                 string? usRating = null;
 
@@ -570,16 +566,14 @@ namespace ShowStasher.Services
         private async Task<string> GetCastAsync(string mediaType, int id)
         {
             var url = $"https://api.themoviedb.org/3/{mediaType}/{id}/credits?api_key={_apiKey}";
-            _log($"Fetching cast info from: {url}", AppLogLevel.Action);
+            _log($"Fetching cast info from: {RedactUrl(url)}", AppLogLevel.Action);
 
             try
             {
-                using var client = new HttpClient();
-                var response = await client.GetAsync(url);
-                response.EnsureSuccessStatusCode();
+                ApiResponse response = await _api.GetStringAsync(url);
+                response.EnsureSuccess();
 
-                var json = await response.Content.ReadAsStringAsync();
-                var obj = JObject.Parse(json);
+                var obj = JObject.Parse(response.Body);
 
                 var castList = obj["cast"]?
                     .Take(3)

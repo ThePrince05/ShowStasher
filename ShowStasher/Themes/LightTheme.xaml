@@ -1,0 +1,56 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- Window chrome -->
+    <SolidColorBrush x:Key="ThemeWindowBg" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="ThemeHeaderBg" Color="#FBFCFD" />
+    <SolidColorBrush x:Key="ThemeFooterBg" Color="#F8FAFC" />
+    <SolidColorBrush x:Key="ThemeBorder" Color="#DDDDDD" />
+    <SolidColorBrush x:Key="ThemeHeaderBorder" Color="#D3D3D3" />
+    <SolidColorBrush x:Key="ThemeSubtleBorder" Color="#F1F5F9" />
+
+    <!-- Text -->
+    <SolidColorBrush x:Key="ThemeTextPrimary" Color="#1E293B" />
+    <SolidColorBrush x:Key="ThemeTextSecondary" Color="#64748B" />
+    <SolidColorBrush x:Key="ThemeTextTertiary" Color="#334155" />
+    <SolidColorBrush x:Key="ThemeTextMuted" Color="#94A3B8" />
+
+    <!-- Title bar -->
+    <SolidColorBrush x:Key="ThemeTitleIcon" Color="#455A64" />
+    <SolidColorBrush x:Key="ThemeTitleButtonHover" Color="#E8EDF4" />
+    <SolidColorBrush x:Key="ThemeTitleButtonPressed" Color="#DCE4ED" />
+
+    <!-- Inputs and surfaces -->
+    <SolidColorBrush x:Key="ThemeInputBg" Color="#F8FAFC" />
+    <SolidColorBrush x:Key="ThemeInputBorder" Color="#E2E8F0" />
+    <SolidColorBrush x:Key="ThemeCardBg" Color="#FFFFFF" />
+
+    <!-- Buttons -->
+    <SolidColorBrush x:Key="ThemeButtonBg" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="ThemeButtonHover" Color="#F8FAFC" />
+    <SolidColorBrush x:Key="ThemeButtonBorder" Color="#E2E8F0" />
+    <SolidColorBrush x:Key="ThemeChipBg" Color="#F1F5F9" />
+    <SolidColorBrush x:Key="ThemeChipText" Color="#475569" />
+    <SolidColorBrush x:Key="ThemeDangerBg" Color="#FEE2E2" />
+
+    <!-- Accents and status -->
+    <SolidColorBrush x:Key="ThemeAccent" Color="#3B82F6" />
+    <SolidColorBrush x:Key="ThemeSuccess" Color="#059669" />
+
+    <!-- Toggle switch -->
+    <SolidColorBrush x:Key="ThemeToggleTrackOff" Color="#CBD5E1" />
+    <SolidColorBrush x:Key="ThemeToggleTrackOn" Color="#94A3B8" />
+
+    <!-- Progress and scrollbars -->
+    <SolidColorBrush x:Key="ThemeProgressTrack" Color="#E2E8F0" />
+    <SolidColorBrush x:Key="ThemeScrollThumb" Color="#4B5563" />
+
+    <!-- Log panel (stays dark in both themes) -->
+    <SolidColorBrush x:Key="ThemeLogBg" Color="#070D1E" />
+    <SolidColorBrush x:Key="ThemeLogBorder" Color="#1E293B" />
+    <SolidColorBrush x:Key="ThemeLogText" Color="#CBD5E1" />
+    <SolidColorBrush x:Key="ThemeLogTimestamp" Color="#6B7280" />
+    <SolidColorBrush x:Key="ThemeLogSelection" Color="#13233D" />
+    <SolidColorBrush x:Key="ThemeLogHover" Color="#0F1A30" />
+
+</ResourceDictionary>

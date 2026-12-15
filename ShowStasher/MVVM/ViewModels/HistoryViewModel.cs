@@ -27,6 +27,9 @@ namespace ShowStasher.MVVM.ViewModels
         [ObservableProperty]
         private string searchText = "";
 
+        [ObservableProperty]
+        private string statusMessage = "";
+
         public ICollectionView CollectionView { get; }
 
         public HistoryViewModel(SqliteDbService dbService)
@@ -72,6 +75,36 @@ namespace ShowStasher.MVVM.ViewModels
 
   
         [RelayCommand]
+        private async Task Undo(MoveHistory item)
+        {
+            if (item == null)
+                return;
+
+            var confirm = System.Windows.MessageBox.Show(
+                $"Move '{item.NewFileName}' back to:\n{item.SourcePath}?\n\nSubtitles and artwork added by ShowStasher will be removed.",
+                "Undo this move",
+                System.Windows.MessageBoxButton.YesNo,
+                System.Windows.MessageBoxImage.Question);
+
+            if (confirm != System.Windows.MessageBoxResult.Yes)
+                return;
+
+            var result = await Task.Run(() => MoveUndoService.UndoMove(item));
+
+            if (!result.Success)
+            {
+                StatusMessage = result.Message;
+                System.Windows.MessageBox.Show(result.Message, "Undo failed",
+                    System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
+                return;
+            }
+
+            await _dbService.DeleteMoveHistoryRecordAsync(item.Id);
+            MoveHistories.Remove(item);
+            StatusMessage = result.Message;
+        }
+
+        [RelayCommand]
         private async Task Delete(MoveHistory item)
         {
             if (item != null)
@@ -88,6 +121,42 @@ namespace ShowStasher.MVVM.ViewModels
             await _dbService.ClearAllHistoryAsync();
             MoveHistories.Clear();
         }
+
+        [RelayCommand]
+        private void ExportCsv()
+        {
+            try
+            {
+                var dialog = new Microsoft.Win32.SaveFileDialog
+                {
+                    Filter = "CSV files (*.csv)|*.csv|All files (*.*)|*.*",
+                    FileName = $"ShowStasher_History_{DateTime.Now:yyyyMMdd_HHmmss}.csv"
+                };
+
+                if (dialog.ShowDialog() == true)
+                {
+                    var sb = new StringBuilder();
+                    sb.AppendLine("OriginalFileName,NewFileName,SourcePath,DestinationPath,Type,Season,Episode,MovedAt");
+
+                    foreach (var h in MoveHistories)
+                    {
+                        sb.AppendLine($"\"{EscapeCsv(h.OriginalFileName)}\",\"{EscapeCsv(h.NewFileName)}\",\"{EscapeCsv(h.SourcePath)}\",\"{EscapeCsv(h.DestinationPath)}\",\"{EscapeCsv(h.Type)}\",{h.Season},{h.Episode},\"{h.MovedAt:yyyy-MM-dd HH:mm:ss}\"");
+                    }
+
+                    File.WriteAllText(dialog.FileName, sb.ToString(), Encoding.UTF8);
+                    StatusMessage = $"History exported successfully to {Path.GetFileName(dialog.FileName)}";
+                }
+            }
+            catch (Exception ex)
+            {
+                StatusMessage = $"Export failed: {ex.Message}";
+                System.Windows.MessageBox.Show(ex.Message, "Export failed", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
+            }
+        }
+
+        private static string EscapeCsv(string? val) =>
+            val == null ? string.Empty : val.Replace("\"", "\"\"");
+
         [RelayCommand]
         private void OpenDestination(MoveHistory item)
         {

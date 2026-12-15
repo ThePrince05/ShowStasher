@@ -32,7 +32,7 @@
                                     <Thumb>
                                         <Thumb.Template>
                                             <ControlTemplate TargetType="Thumb">
-                                                <Border Margin="2" CornerRadius="3" Background="#4B5563"/>
+                                                <Border Margin="2" CornerRadius="3" Background="{DynamicResource ThemeScrollThumb}"/>
                                             </ControlTemplate>
                                         </Thumb.Template>
                                     </Thumb>
@@ -70,9 +70,9 @@
 
     <!-- Custom Main App Container Structure -->
     <Border x:Name="RootBorder"
-            Background="White"
+            Background="{DynamicResource ThemeWindowBg}"
             CornerRadius="12"
-            BorderBrush="#DDD"
+            BorderBrush="{DynamicResource ThemeBorder}"
             BorderThickness="1"
             ClipToBounds="True">
         <Grid>
@@ -83,8 +83,8 @@
 
             <!-- Custom Title Bar -->
             <Border Grid.Row="0"
-                    Background="#FBFCFD"
-                    BorderBrush="LightGray"
+                    Background="{DynamicResource ThemeHeaderBg}"
+                    BorderBrush="{DynamicResource ThemeHeaderBorder}"
                     BorderThickness="0,0,0,1"
                     CornerRadius="12,12,0,0"
                     MouseDown="TitleBar_MouseDown">
@@ -104,21 +104,25 @@
                                    FontFamily="Inter"
                                    FontWeight="ExtraBold"
                                    VerticalAlignment="Center"
-                                   Foreground="#1E293B" />
+                                   Foreground="{DynamicResource ThemeTextPrimary}" />
                     </StackPanel>
 
-                    <!-- Windows Controls (Minimize & Close) -->
-                    <StackPanel Grid.Column="1" Orientation="Horizontal">
-                        <Button Width="40" Height="40" Background="Transparent" BorderThickness="0" Click="Minimize_Click">
-                            <svgc:SvgViewbox Source="/Assets/SVG/minimize.svg" Width="16" Height="16" />
+                    <!-- Window controls -->
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="0,0,6,0">
+                        <Button Style="{StaticResource TitleBarButton}" Click="Minimize_Click" ToolTip="Minimize">
+                            <Viewbox Style="{StaticResource TitleBarIconViewbox}">
+                                <Path Data="{StaticResource IconMinimizeGeometry}" Style="{StaticResource TitleBarIconPath}" />
+                            </Viewbox>
                         </Button>
-                        <Button Width="40" Height="40" Background="Transparent" BorderThickness="0" Click="MaximizeRestore_Click">
-                            <svgc:SvgViewbox Source="/Assets/SVG/maximize.svg" Width="16" Height="16" />
+                        <Button Style="{StaticResource TitleBarButton}" Click="MaximizeRestore_Click" ToolTip="Maximize">
+                            <Viewbox Style="{StaticResource TitleBarIconViewbox}">
+                                <Path Data="{StaticResource IconMaximizeGeometry}" Style="{StaticResource TitleBarIconPath}" />
+                            </Viewbox>
                         </Button>
-                        <Button Width="40" Height="40" Background="Transparent" BorderThickness="0" Click="Close_Click">
-                            <svgc:SvgViewbox Source="/Assets/SVG/close.svg"
-                                Width="16"
-                                Height="16" />
+                        <Button Style="{StaticResource TitleBarButton}" Click="Close_Click" ToolTip="Close">
+                            <Viewbox Style="{StaticResource TitleBarIconViewbox}">
+                                <Path Data="{StaticResource IconCloseGeometry}" Style="{StaticResource TitleBarIconPath}" />
+                            </Viewbox>
                         </Button>
                     </StackPanel>
                 </Grid>
@@ -137,7 +141,7 @@
                            Text="{Binding PromptMessage}"
                            FontWeight="Bold"
                            FontSize="16"
-                           Foreground="#1E293B"
+                           Foreground="{DynamicResource ThemeTextPrimary}"
                            TextWrapping="Wrap"
                            Margin="0,0,0,15" />
 
@@ -145,8 +149,8 @@
                 <ListBox Grid.Row="1"
                      ItemsSource="{Binding Candidates}"
                      SelectedItem="{Binding SelectedCandidate}"
-                     Background="White"
-                     BorderBrush="#E2E8F0"
+                     Background="{DynamicResource ThemeWindowBg}"
+                     BorderBrush="{DynamicResource ThemeInputBorder}"
                      BorderThickness="1"
                      ScrollViewer.VerticalScrollBarVisibility="Auto"
                      ScrollViewer.HorizontalScrollBarVisibility="Disabled">
@@ -167,7 +171,7 @@
                     CornerRadius="6"
                     BorderThickness="1"
                     BorderBrush="Transparent"
-                    Background="White">
+                    Background="{DynamicResource ThemeCardBg}">
                                 <StackPanel Width="120">
                                     <Image Source="{Binding FullPosterUrl}"
                            Width="120"
@@ -179,7 +183,7 @@
                                        FontSize="13"
                                        FontWeight="SemiBold"
                                        TextAlignment="Center"
-                                       Foreground="#1E293B"
+                                       Foreground="{DynamicResource ThemeTextPrimary}"
                                        TextWrapping="Wrap"
                                        TextTrimming="CharacterEllipsis"
                                        Height="40"
@@ -233,8 +237,8 @@
                     <Button Content="Cancel"
                             Width="90"
                             Height="35"
-                            Background="#F1F5F9"
-                            Foreground="#475569"
+                            Background="{DynamicResource ThemeChipBg}"
+                            Foreground="{DynamicResource ThemeChipText}"
                             FontFamily="Inter"
                             FontWeight="Bold"
                             Style="{StaticResource RoundedButton}"

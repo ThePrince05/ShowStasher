@@ -31,6 +31,23 @@ namespace ShowStasher.MVVM.Models
         [ObservableProperty]
         private bool isFile;
 
+        /// <summary>
+        /// True for subtitle/.nfo files that follow a video file. They are displayed in
+        /// the preview but are never organized as standalone media.
+        /// </summary>
+        [ObservableProperty]
+        private bool isSidecar;
+
+        /// <summary>
+        /// Populated when the target already exists, e.g. "exists · will be skipped".
+        /// Empty when the target is free.
+        /// </summary>
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(HasConflict))]
+        private string conflictNote = "";
+
+        public bool HasConflict => !string.IsNullOrEmpty(ConflictNote);
+
         [ObservableProperty]
         private bool isChecked = true;
 

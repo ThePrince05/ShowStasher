@@ -10,8 +10,25 @@
         Width="400"
         Height="180"
         WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource ThemeWindowBg}"
         ResizeMode="NoResize">
-    
+
+    <Window.Resources>
+        <Style x:Key="RoundedButton" TargetType="Button">
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}" CornerRadius="8" BorderThickness="0">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
     <Grid Margin="20">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -21,10 +38,14 @@
 
         <TextBlock Text="TMDb API Key:"
                    FontWeight="Bold"
+                   Foreground="{DynamicResource ThemeTextPrimary}"
                    Margin="0,0,0,5" />
 
         <TextBox Grid.Row="1"
                  Text="{Binding ApiKey, UpdateSourceTrigger=PropertyChanged}"
+                 Background="{DynamicResource ThemeInputBg}"
+                 Foreground="{DynamicResource ThemeTextPrimary}"
+                 BorderBrush="{DynamicResource ThemeInputBorder}"
                  Margin="0,0,0,10"
                  Height="30" />
 
@@ -35,11 +56,19 @@
                     Command="{Binding SaveCommand}"
                     Width="70"
                     Height="30"
-                    Margin="0,0,10,0" />
+                    Margin="0,0,10,0"
+                    Background="{DynamicResource ThemeAccent}"
+                    Foreground="White"
+                    FontWeight="Bold"
+                    Style="{StaticResource RoundedButton}" />
 
             <Button Content="Cancel"
                     Width="70"
                     Height="30"
+                    Background="{DynamicResource ThemeChipBg}"
+                    Foreground="{DynamicResource ThemeChipText}"
+                    FontWeight="Bold"
+                    Style="{StaticResource RoundedButton}"
                     Click="Cancel_Click" />
         </StackPanel>
     </Grid>

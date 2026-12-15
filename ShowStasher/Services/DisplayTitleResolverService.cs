@@ -10,11 +10,11 @@ namespace ShowStasher.Services
 {
     public class DisplayTitleResolverService
     {
-        private readonly TMDbService _tmdbService;
+        private readonly TMDbService? _tmdbService;
         private readonly JikanService _jikanService;
         private readonly Action<string, AppLogLevel> _log;
 
-        public DisplayTitleResolverService(TMDbService tmdbService, JikanService jikanService, Action<string, AppLogLevel> log)
+        public DisplayTitleResolverService(TMDbService? tmdbService, JikanService jikanService, Action<string, AppLogLevel> log)
         {
             _tmdbService = tmdbService;
             _jikanService = jikanService;
@@ -42,7 +42,10 @@ namespace ShowStasher.Services
             }
             else
             {
-                var tmdbTitle = await _tmdbService.GetDisplayTitleAsync(parsed.Title, parsed.Type, parsed.Year);
+                var tmdbTitle = _tmdbService != null
+                    ? await _tmdbService.GetDisplayTitleAsync(parsed.Title, parsed.Type, parsed.Year)
+                    : null;
+
                 if (!string.IsNullOrWhiteSpace(tmdbTitle))
                 {
                     _log($"[DisplayTitleResolver] TMDb resolved: '{tmdbTitle}'", AppLogLevel.Debug);

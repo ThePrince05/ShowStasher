@@ -11,7 +11,62 @@
                 <ResourceDictionary Source="pack://application:,,,/MahApps.Metro;component/Styles/Controls.xaml" />
                 <ResourceDictionary Source="pack://application:,,,/MahApps.Metro;component/Styles/Fonts.xaml" />
                 <ResourceDictionary Source="pack://application:,,,/MahApps.Metro;component/Styles/Themes/Light.Blue.xaml" />
+                <ResourceDictionary Source="pack://application:,,,/ShowStasher;component/Themes/LightTheme.xaml" />
             </ResourceDictionary.MergedDictionaries>
+
+            <!-- Window control icons (1024x1024 source space, matching the SVGs) -->
+            <PathGeometry x:Key="IconMinimizeGeometry" Figures="M232,512 L792,512" />
+            <PathGeometry x:Key="IconMaximizeGeometry" Figures="M332,232 H692 A100,100 0 0 1 792,332 V692 A100,100 0 0 1 692,792 H332 A100,100 0 0 1 232,692 V332 A100,100 0 0 1 332,232 Z" />
+            <PathGeometry x:Key="IconCloseGeometry" Figures="M280,280 L744,744 M744,280 L280,744" />
+
+            <!-- Moon / sun drawn in an 18x18 space so they scale with the Viewbox -->
+            <PathGeometry x:Key="IconMoonGeometry" Figures="M8.01562,0.00169159 C3.51562,0.517317 0,4.31419 0,8.95482 C0,13.9236 4.03125,17.9548 9,17.9548 C13.6406,17.9548 17.4375,14.4392 17.9531,9.93919 C18.0469,9.14232 17.1562,8.53294 16.4062,9.00169 C15.5625,9.56419 14.5781,9.84544 13.5,9.84544 C10.5,9.84544 8.10938,7.45482 8.10938,4.45482 C8.10938,3.37669 8.39062,2.39232 8.95312,1.54857 C9.375,0.892317 8.90625,-0.0451834 8.01562,0.00169159 Z" />
+            <PathGeometry x:Key="IconSunGeometry" Figures="M9,5.4 A3.6,3.6 0 1 1 8.99,5.4 Z M9,0.9 L9,2.6 M9,15.4 L9,17.1 M0.9,9 L2.6,9 M15.4,9 L17.1,9 M3.3,3.3 L4.5,4.5 M13.5,13.5 L14.7,14.7 M14.7,3.3 L13.5,4.5 M4.5,13.5 L3.3,14.7" />
+
+            <!-- Reusable title-bar window buttons -->
+            <Style x:Key="TitleBarIconViewbox" TargetType="Viewbox">
+                <Setter Property="Width" Value="14" />
+                <Setter Property="Height" Value="14" />
+                <Setter Property="Stretch" Value="Uniform" />
+            </Style>
+
+            <Style x:Key="TitleBarIconPath" TargetType="Path">
+                <Setter Property="Stroke" Value="{DynamicResource ThemeTitleIcon}" />
+                <Setter Property="StrokeThickness" Value="60" />
+                <Setter Property="StrokeStartLineCap" Value="Round" />
+                <Setter Property="StrokeEndLineCap" Value="Round" />
+                <Setter Property="StrokeLineJoin" Value="Round" />
+            </Style>
+
+            <Style x:Key="TitleBarButton" TargetType="Button">
+                <Setter Property="Width" Value="34" />
+                <Setter Property="Height" Value="30" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Focusable" Value="False" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="Chrome"
+                                    Background="{TemplateBinding Background}"
+                                    CornerRadius="6"
+                                    SnapsToDevicePixels="True">
+                                <ContentPresenter HorizontalAlignment="Center"
+                                                  VerticalAlignment="Center" />
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource ThemeTitleButtonHover}" />
+                                </Trigger>
+                                <Trigger Property="IsPressed" Value="True">
+                                    <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource ThemeTitleButtonPressed}" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
 
             <!-- Yellow folder icon -->
             <DrawingImage x:Key="FolderIcon">
@@ -24,7 +79,7 @@
             <!-- Blue file icon -->
             <DrawingImage x:Key="FileIcon">
                 <DrawingImage.Drawing>
-                    <GeometryDrawing Brush="#4285F4"  
+                    <GeometryDrawing Brush="#4285F4"
                         Geometry="F1 M 10,1 L 2,1 C 1.5,1 1,1.5 1,2 L 1,14 C 1,14.5 1.5,15 2,15 L 14,15 C 14.5,15 15,14.5 15,14 L 15,5 L 10,1 Z" />
                 </DrawingImage.Drawing>
             </DrawingImage>

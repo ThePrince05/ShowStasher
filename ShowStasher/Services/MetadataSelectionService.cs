@@ -4,47 +4,82 @@ using ShowStasher.MVVM.Views;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text;
 using System.Threading.Tasks;
 
 namespace ShowStasher.Services
 {
     public class MetadataSelectionService : IMetadataSelectionService
     {
-        // Cache to store selection results for the duration of the app session
+        private const string MovieMediaType = "movie";
+        private const string SeriesMediaType = "series";
+
+        // Session cache: avoids repeated lookups within one run, including "user cancelled".
         private readonly Dictionary<string, int?> _seriesSelectionCache = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, int?> _movieSelectionCache = new(StringComparer.OrdinalIgnoreCase);
 
-        public async Task<int?> PromptUserToSelectMovieAsync(string originalTitle, IReadOnlyList<SearchCandidate> candidates)
+        private readonly SqliteDbService _dbService;
+
+        public MetadataSelectionService(SqliteDbService dbService)
         {
-            if (_movieSelectionCache.TryGetValue(originalTitle, out var cachedId))
+            _dbService = dbService;
+        }
+
+        public Task<int?> PromptUserToSelectMovieAsync(string originalTitle, IReadOnlyList<SearchCandidate> candidates) =>
+            ResolveAsync(originalTitle, candidates, _movieSelectionCache, MovieMediaType, "movie");
+
+        public Task<int?> PromptUserToSelectSeriesAsync(string originalTitle, IReadOnlyList<SearchCandidate> candidates) =>
+            ResolveAsync(originalTitle, candidates, _seriesSelectionCache, SeriesMediaType, "series");
+
+        private async Task<int?> ResolveAsync(
+            string originalTitle,
+            IReadOnlyList<SearchCandidate> candidates,
+            Dictionary<string, int?> sessionCache,
+            string mediaType,
+            string promptKind)
+        {
+            if (sessionCache.TryGetValue(originalTitle, out int? sessionChoice))
+                return sessionChoice;
+
+            // 1. A choice the user made on an earlier run wins over asking again.
+            MetadataMatch? saved = await _dbService.GetMetadataMatchAsync(originalTitle, mediaType);
+            if (saved != null)
             {
-                return cachedId;
+                sessionCache[originalTitle] = saved.ProviderId;
+                return saved.ProviderId;
             }
 
-            var result = await ShowSelectionDialogAsync($"Select a movie for: {originalTitle}", candidates);
+            // 2. A single search result needs no dialog. Do not persist it: it was
+            //    not a user decision, and a later search may return something better.
+            if (candidates.Count == 1)
+            {
+                int onlyId = candidates[0].Id;
+                sessionCache[originalTitle] = onlyId;
+                return onlyId;
+            }
 
-            // Cache the choice (even if null/canceled, so it doesn't repeatedly prompt on failure)
-            _movieSelectionCache[originalTitle] = result;
+            // 3. Ask the user and remember the answer.
+            int? result = await ShowSelectionDialogAsync($"Select a {promptKind} for: {originalTitle}", candidates);
+            sessionCache[originalTitle] = result;
+
+            if (result != null)
+            {
+                SearchCandidate? chosen = candidates.FirstOrDefault(c => c.Id == result.Value);
+
+                await _dbService.SaveMetadataMatchAsync(new MetadataMatch
+                {
+                    LookupKey = originalTitle,
+                    MediaType = mediaType,
+                    ProviderId = result.Value,
+                    Title = chosen?.Title,
+                    Year = chosen?.Year,
+                    UpdatedAt = DateTime.UtcNow
+                });
+            }
+
             return result;
         }
 
-        public async Task<int?> PromptUserToSelectSeriesAsync(string originalTitle, IReadOnlyList<SearchCandidate> candidates)
-        {
-            // If we already selected a candidate for this series title in this session, return it
-            if (_seriesSelectionCache.TryGetValue(originalTitle, out var cachedId))
-            {
-                return cachedId;
-            }
-
-            var result = await ShowSelectionDialogAsync($"Select a series for: {originalTitle}", candidates);
-
-            // Cache the choice for subsequent seasons/episodes
-            _seriesSelectionCache[originalTitle] = result;
-            return result;
-        }
-
-        // Optional: Method to clear the cache if you want to reset selections between different imports
+        /// <summary>Clears the per-session cache; persisted matches are kept.</summary>
         public void ClearSessionCache()
         {
             _seriesSelectionCache.Clear();
@@ -53,20 +88,42 @@ namespace ShowStasher.Services
 
         private Task<int?> ShowSelectionDialogAsync(string promptMessage, IReadOnlyList<SearchCandidate> candidates)
         {
-            var vm = new SearchSelectionDialogViewModel(promptMessage, candidates);
-            var dialog = new SearchSelectionDialog
-            {
-                DataContext = vm,
-                Owner = System.Windows.Application.Current.MainWindow
-            };
+            // The organizer may call this from a background thread; WPF windows must
+            // be created and shown on the dispatcher thread.
+            var tcs = new TaskCompletionSource<int?>();
 
-            vm.SelectionTask.ContinueWith(_ =>
+            System.Windows.Application.Current.Dispatcher.Invoke(() =>
             {
-                dialog.Dispatcher.Invoke(() => dialog.Close());
+                var vm = new SearchSelectionDialogViewModel(promptMessage, candidates);
+                var dialog = new SearchSelectionDialog
+                {
+                    DataContext = vm,
+                    Owner = System.Windows.Application.Current.MainWindow
+                };
+
+                // Closing the window by any route (button, X, Esc, Alt+F4) resolves
+                // the selection with "no choice" instead of leaving the caller waiting.
+                dialog.Closed += (_, _) =>
+                {
+                    if (!vm.SelectionTask.IsCompleted)
+                        vm.Cancel();
+
+                    tcs.TrySetResult(vm.SelectionTask.IsCompletedSuccessfully ? vm.SelectionTask.Result : null);
+                };
+
+                vm.SelectionTask.ContinueWith(_ =>
+                {
+                    dialog.Dispatcher.BeginInvoke(() =>
+                    {
+                        if (dialog.IsVisible)
+                            dialog.Close();
+                    });
+                });
+
+                dialog.ShowDialog();
             });
 
-            dialog.ShowDialog();
-            return vm.SelectionTask;
+            return tcs.Task;
         }
     }
 }

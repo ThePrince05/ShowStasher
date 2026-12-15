@@ -71,10 +71,11 @@ namespace ShowStasher.MVVM.ViewModels
         {
             try
             {
-                using var httpClient = new HttpClient();
+                var api = new ApiHttpClient((_, _) => { }, Array.Empty<IRequestGate>(), null, 1, null);
                 var url = $"https://api.themoviedb.org/3/movie/550?api_key={apiKey}";
-                var response = await httpClient.GetAsync(url);
-                return response.IsSuccessStatusCode;
+
+                ApiResponse response = await api.GetStringAsync(url);
+                return response.IsSuccess;
             }
             catch
             {

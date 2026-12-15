@@ -60,6 +60,12 @@ namespace ShowStasher.MVVM.ViewModels
             _tcs.TrySetResult(null);
             // DialogService will close window.
         }
+
+        /// <summary>
+        /// Resolves the pending selection when the window is closed by other means
+        /// (title-bar X, Esc, Alt+F4) so callers never wait forever.
+        /// </summary>
+        public void Cancel() => _tcs.TrySetResult(null);
     }
 
 }

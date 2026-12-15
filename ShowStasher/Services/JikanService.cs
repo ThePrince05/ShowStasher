@@ -18,18 +18,20 @@ namespace ShowStasher.Services
 {
     public class JikanService
     {
-        private readonly HttpClient _httpClient;
+        private readonly ApiHttpClient _api;
         private readonly Action<string, AppLogLevel> _log;
         private readonly SqliteDbService _dbService;
 
-        public JikanService(SqliteDbService cache, Action<string, AppLogLevel> log)
+        public JikanService(SqliteDbService cache, Action<string, AppLogLevel> log, ApiHttpClient? apiClient = null)
         {
-            _httpClient = new HttpClient
-            {
-                BaseAddress = new Uri("https://api.jikan.moe/v4/")
-            };
             _dbService = cache;
             _log = log;
+
+            // Jikan's published limits: at most 3 requests per second and 60 per minute.
+            _api = apiClient ?? new ApiHttpClient(
+                log,
+                new ApiThrottle(3, TimeSpan.FromSeconds(1)),
+                new ApiThrottle(55, TimeSpan.FromMinutes(1)));
         }
 
         public async Task<MediaMetadata?> GetAnimeMetadataAsync(string title, int? season, int? episode)
@@ -137,7 +139,7 @@ namespace ShowStasher.Services
             try
             {
                 string query = Uri.EscapeDataString(title);
-                var response = await _httpClient.GetFromJsonAsync<JikanAnimeSearchResponse>(
+                var response = await _api.GetFromJsonAsync<JikanAnimeSearchResponse>(
                     $"https://api.jikan.moe/v4/anime?q={query}&limit=5");
 
                 var animeList = response?.Data;
@@ -211,7 +213,7 @@ namespace ShowStasher.Services
                 try
                 {
                     string url = $"https://api.jikan.moe/v4/anime/{malId}/episodes?page={currentPage}";
-                    var response = await _httpClient.GetFromJsonAsync<JikanEpisodeListResponse>(url).ConfigureAwait(false);
+                    var response = await _api.GetFromJsonAsync<JikanEpisodeListResponse>(url).ConfigureAwait(false);
 
                     if (response?.Data != null)
                     {
@@ -228,7 +230,7 @@ namespace ShowStasher.Services
                     break;
                 }
 
-                await Task.Delay(300).ConfigureAwait(false);
+                // Pacing is handled by the API gates, not a fixed delay.
 
                 // Stop if we've reached the max episode limit
                 if (allEpisodes.Count >= maxEpisodes)
@@ -244,7 +246,7 @@ namespace ShowStasher.Services
 
         private async Task<int> GetSeasonMalIdAsync(int baseMalId, int season)
         {
-            var relResponse = await _httpClient.GetFromJsonAsync<JikanRelationResponse>(
+            var relResponse = await _api.GetFromJsonAsync<JikanRelationResponse>(
                 $"https://api.jikan.moe/v4/anime/{baseMalId}/relations");
             if (relResponse?.Data == null)
                 throw new Exception($"No relations for anime ID {baseMalId}");

@@ -75,6 +75,16 @@ namespace ShowStasher.Services
             Key TEXT PRIMARY KEY,
             Value TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS MetadataMatches (
+            LookupKey TEXT NOT NULL,
+            MediaType TEXT NOT NULL,
+            ProviderId INTEGER NOT NULL,
+            Title TEXT,
+            Year INTEGER,
+            UpdatedAt TEXT NOT NULL,
+            PRIMARY KEY (LookupKey, MediaType)
+            );
             ";
             tableCmd.ExecuteNonQuery();
 
@@ -226,11 +236,41 @@ namespace ShowStasher.Services
                 command.Parameters.AddWithValue("@Episode", history.Episode ?? (object)DBNull.Value);
 
                 await command.ExecuteNonQueryAsync();
+
+                // Capture the row id so batch undo can delete exactly this history row.
+                using (var idCommand = new SqliteCommand("SELECT last_insert_rowid();", connection))
+                {
+                    object? insertedId = await idCommand.ExecuteScalarAsync();
+                    if (insertedId != null && insertedId != DBNull.Value)
+                        history.Id = Convert.ToInt32(insertedId);
+                }
+
                 _log("[DB] Connection closed for SaveMoveHistoryAsync", AppLogLevel.Debug);
             }
             catch (Exception ex)
             {
                 _log($"[DB][ERROR] Exception in SaveMoveHistoryAsync: {ex.Message}\n{ex}", AppLogLevel.Error);
+            }
+        }
+
+        /// <summary>
+        /// Deletes a single history row without touching the metadata cache.
+        /// Used when a move is undone (the cache should remain warm).
+        /// </summary>
+        public async Task DeleteMoveHistoryRecordAsync(int id)
+        {
+            try
+            {
+                using var connection = new SqliteConnection(ConnectionString);
+                await connection.OpenAsync();
+
+                using var command = new SqliteCommand("DELETE FROM History WHERE Id = @id", connection);
+                command.Parameters.AddWithValue("@id", id);
+                await command.ExecuteNonQueryAsync();
+            }
+            catch (Exception ex)
+            {
+                _log($"[DB][ERROR] Exception in DeleteMoveHistoryRecordAsync: {ex.Message}", AppLogLevel.Error);
             }
         }
 
@@ -368,6 +408,158 @@ namespace ShowStasher.Services
             {
                 _log($"[DB][ERROR] Exception in GetAllMoveHistoryAsync: {ex.Message}\n{ex}", AppLogLevel.Error);
                 return list;
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // Persisted metadata matches (user-approved TMDb choices)
+        // ------------------------------------------------------------------
+
+        public async Task<MetadataMatch?> GetMetadataMatchAsync(string lookupKey, string mediaType)
+        {
+            try
+            {
+                string key = NormalizeTitleKey(lookupKey);
+                string type = mediaType.Trim().ToLowerInvariant();
+
+                using var connection = new SqliteConnection(ConnectionString);
+                await connection.OpenAsync();
+
+                using var command = new SqliteCommand(
+                    @"SELECT LookupKey, MediaType, ProviderId, Title, Year, UpdatedAt
+                      FROM MetadataMatches
+                      WHERE LookupKey = @key AND MediaType = @type", connection);
+
+                command.Parameters.AddWithValue("@key", key);
+                command.Parameters.AddWithValue("@type", type);
+
+                using var reader = await command.ExecuteReaderAsync();
+                if (!await reader.ReadAsync())
+                    return null;
+
+                return new MetadataMatch
+                {
+                    LookupKey = reader.GetString(0),
+                    MediaType = reader.GetString(1),
+                    ProviderId = reader.GetInt32(2),
+                    Title = reader.IsDBNull(3) ? null : reader.GetString(3),
+                    Year = reader.IsDBNull(4) ? null : reader.GetInt32(4),
+                    UpdatedAt = DateTime.TryParse(reader.GetString(5), out var updated) ? updated : DateTime.UtcNow
+                };
+            }
+            catch (Exception ex)
+            {
+                _log($"[DB][ERROR] Exception in GetMetadataMatchAsync: {ex.Message}", AppLogLevel.Error);
+                return null;
+            }
+        }
+
+        public async Task SaveMetadataMatchAsync(MetadataMatch match)
+        {
+            try
+            {
+                string key = NormalizeTitleKey(match.LookupKey);
+                string type = match.MediaType.Trim().ToLowerInvariant();
+
+                using var connection = new SqliteConnection(ConnectionString);
+                await connection.OpenAsync();
+
+                using var command = new SqliteCommand(
+                    @"INSERT INTO MetadataMatches (LookupKey, MediaType, ProviderId, Title, Year, UpdatedAt)
+                      VALUES (@key, @type, @id, @title, @year, @updated)
+                      ON CONFLICT(LookupKey, MediaType) DO UPDATE SET
+                          ProviderId = excluded.ProviderId,
+                          Title = excluded.Title,
+                          Year = excluded.Year,
+                          UpdatedAt = excluded.UpdatedAt;", connection);
+
+                command.Parameters.AddWithValue("@key", key);
+                command.Parameters.AddWithValue("@type", type);
+                command.Parameters.AddWithValue("@id", match.ProviderId);
+                command.Parameters.AddWithValue("@title", match.Title ?? (object)DBNull.Value);
+                command.Parameters.AddWithValue("@year", match.Year ?? (object)DBNull.Value);
+                command.Parameters.AddWithValue("@updated", DateTime.UtcNow.ToString("o"));
+
+                await command.ExecuteNonQueryAsync();
+                _log($"[DB] Saved metadata match for '{match.LookupKey}' ({type}) → id {match.ProviderId}", AppLogLevel.Info);
+            }
+            catch (Exception ex)
+            {
+                _log($"[DB][ERROR] Exception in SaveMetadataMatchAsync: {ex.Message}", AppLogLevel.Error);
+            }
+        }
+
+        public async Task<List<MetadataMatch>> GetAllMetadataMatchesAsync()
+        {
+            var list = new List<MetadataMatch>();
+
+            try
+            {
+                using var connection = new SqliteConnection(ConnectionString);
+                await connection.OpenAsync();
+
+                using var command = new SqliteCommand(
+                    @"SELECT LookupKey, MediaType, ProviderId, Title, Year, UpdatedAt
+                      FROM MetadataMatches
+                      ORDER BY Title COLLATE NOCASE, LookupKey", connection);
+
+                using var reader = await command.ExecuteReaderAsync();
+
+                while (await reader.ReadAsync())
+                {
+                    list.Add(new MetadataMatch
+                    {
+                        LookupKey = reader.GetString(0),
+                        MediaType = reader.GetString(1),
+                        ProviderId = reader.GetInt32(2),
+                        Title = reader.IsDBNull(3) ? null : reader.GetString(3),
+                        Year = reader.IsDBNull(4) ? null : reader.GetInt32(4),
+                        UpdatedAt = DateTime.TryParse(reader.GetString(5), out var updated) ? updated : DateTime.UtcNow
+                    });
+                }
+            }
+            catch (Exception ex)
+            {
+                _log($"[DB][ERROR] Exception in GetAllMetadataMatchesAsync: {ex.Message}", AppLogLevel.Error);
+            }
+
+            return list;
+        }
+
+        public async Task DeleteMetadataMatchAsync(string lookupKey, string mediaType)
+        {
+            try
+            {
+                using var connection = new SqliteConnection(ConnectionString);
+                await connection.OpenAsync();
+
+                using var command = new SqliteCommand(
+                    "DELETE FROM MetadataMatches WHERE LookupKey = @key AND MediaType = @type", connection);
+
+                command.Parameters.AddWithValue("@key", NormalizeTitleKey(lookupKey));
+                command.Parameters.AddWithValue("@type", mediaType.Trim().ToLowerInvariant());
+
+                await command.ExecuteNonQueryAsync();
+            }
+            catch (Exception ex)
+            {
+                _log($"[DB][ERROR] Exception in DeleteMetadataMatchAsync: {ex.Message}", AppLogLevel.Error);
+            }
+        }
+
+        public async Task ClearMetadataMatchesAsync()
+        {
+            try
+            {
+                using var connection = new SqliteConnection(ConnectionString);
+                await connection.OpenAsync();
+
+                using var command = new SqliteCommand("DELETE FROM MetadataMatches", connection);
+                await command.ExecuteNonQueryAsync();
+            }
+            catch (Exception ex)
+            {
+                _log($"[DB][ERROR] Exception in ClearMetadataMatchesAsync: {ex.Message}", AppLogLevel.Error);
             }
         }
 

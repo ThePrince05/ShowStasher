@@ -3,15 +3,11 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using ShowStasher.Helpers;
-using System.Net.Http;
-using System.Globalization;
 using System.Collections.ObjectModel;
-using Microsoft.Extensions.Logging;
 using static ShowStasher.MVVM.ViewModels.MainViewModel;
 
 namespace ShowStasher.Services
@@ -19,48 +15,68 @@ namespace ShowStasher.Services
     public class FileOrganizerService
     {
         private readonly Action<string, AppLogLevel> _log;
-        private readonly TMDbService _tmdbService;
+        private readonly TMDbService? _tmdbService;
         private readonly JikanService _jikanService;
         private readonly SqliteDbService _dbService;
         private readonly DisplayTitleResolverService _displayTitleResolver;
+        private readonly DestinationPlanner _planner;
+        private readonly OrganizationOptions _options;
 
-
-        public FileOrganizerService(Action<string, AppLogLevel> log, TMDbService tmdbService, JikanService jikanService, SqliteDbService cacheService, DisplayTitleResolverService displayTitleResolver)
+        public FileOrganizerService(
+            Action<string, AppLogLevel> log,
+            TMDbService? tmdbService,
+            JikanService jikanService,
+            SqliteDbService cacheService,
+            DisplayTitleResolverService displayTitleResolver,
+            DestinationPlanner planner,
+            OrganizationOptions options)
         {
             _log = log;
             _tmdbService = tmdbService;
             _jikanService = jikanService;
             _dbService = cacheService;
             _displayTitleResolver = displayTitleResolver;
+            _planner = planner;
+            _options = options;
         }
 
-        public async Task OrganizeFilesAsync(
-             IEnumerable<PreviewItem> selectedItems,
-             string destinationFolder,
-             bool isOfflineMode,
-             IProgress<int>? progress = null,
-             Func<Task>? pauseCheck = null,
-             CancellationToken cancellationToken = default)
+        /// <summary>
+        /// Moves the selected preview items into the library. Reports per-file status
+        /// so the UI can show a live transfer list, and returns what was moved so the
+        /// run can be undone as a batch.
+        /// </summary>
+        public virtual async Task<OrganizationResult> OrganizeFilesAsync(
+            IEnumerable<PreviewItem> selectedItems,
+            string destinationFolder,
+            bool isOfflineMode,
+            IProgress<int>? progress = null,
+            Func<Task>? pauseCheck = null,
+            CancellationToken cancellationToken = default,
+            Action<FileStatusUpdate>? onStatus = null)
         {
             var selectedFiles = selectedItems
                 .SelectMany(item => GetAllFiles(item))
-                .Distinct()
+                .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
-            int totalFiles = selectedFiles.Count;
+            var result = new OrganizationResult { Total = selectedFiles.Count };
             int processedCount = 0;
 
             progress?.Report(1);
 
-            if (totalFiles == 0)
+            if (selectedFiles.Count == 0)
             {
                 _log("No files selected for organization.", AppLogLevel.Warning);
                 progress?.Report(100);
-                return;
+                return result;
             }
 
-            var processedEpisodes = new HashSet<string>();
-            _log($"Organizing {totalFiles} files...", AppLogLevel.Action);
+            var processedEpisodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (string file in selectedFiles)
+                onStatus?.Invoke(new FileStatusUpdate(file, TransferStatus.Queued));
+
+            _log($"Organizing {selectedFiles.Count} files...", AppLogLevel.Action);
 
             await Task.Run(async () =>
             {
@@ -68,11 +84,10 @@ namespace ShowStasher.Services
                 {
                     cancellationToken.ThrowIfCancellationRequested();
 
-                    // 2. Check if the user paused the transfer before starting
                     if (pauseCheck != null)
-                    {
                         await pauseCheck();
-                    }
+
+                    onStatus?.Invoke(new FileStatusUpdate(file, TransferStatus.Working));
 
                     try
                     {
@@ -80,16 +95,20 @@ namespace ShowStasher.Services
                         if (string.IsNullOrWhiteSpace(parsed.Title))
                         {
                             _log($"Skipped: Could not parse title from '{Path.GetFileName(file)}'.", AppLogLevel.Warning);
+                            result.Skipped.Add(file);
+                            onStatus?.Invoke(new FileStatusUpdate(file, TransferStatus.Skipped, "Could not parse a title from the filename."));
                             continue;
                         }
 
                         string episodeKey = parsed.Type == "Series"
-                        ? $"{parsed.Title}|S{parsed.Season ?? -1:00}|E{parsed.Episode ?? -1:00}"
-                        : $"{parsed.Title}|Movie";
+                            ? $"{parsed.Title}|S{parsed.Season ?? -1:00}|E{parsed.Episode ?? -1:00}"
+                            : $"{parsed.Title}|Movie";
 
                         if (!processedEpisodes.Add(episodeKey))
                         {
-                            // Removed debug log for duplicate episode
+                            _log($"Skipped: '{Path.GetFileName(file)}' duplicates another episode in this batch.", AppLogLevel.Warning);
+                            result.Skipped.Add(file);
+                            onStatus?.Invoke(new FileStatusUpdate(file, TransferStatus.Skipped, "Duplicates another file in this batch."));
                             continue;
                         }
 
@@ -97,7 +116,6 @@ namespace ShowStasher.Services
 
                         if (isOfflineMode)
                         {
-                            // Removed debug log for offline mode metadata loading
                             metadata = await TryLoadFromCacheOnly(parsed);
 
                             if (metadata == null)
@@ -120,20 +138,30 @@ namespace ShowStasher.Services
                             if (metadata == null)
                             {
                                 _log($"Skipped: Metadata not found for '{parsed.Title}' S{parsed.Season}E{parsed.Episode}.", AppLogLevel.Warning);
+                                result.Skipped.Add(file);
+                                onStatus?.Invoke(new FileStatusUpdate(file, TransferStatus.Skipped, "No metadata match was found."));
                                 continue;
                             }
                         }
 
                         if (metadata.Type == "Series")
-                        {
                             _log($"Organizing: {metadata.Title} S{metadata.Season:D2}E{metadata.Episode:D2} – {metadata.EpisodeTitle}", AppLogLevel.Action);
+                        else
+                            _log($"Organizing movie: {metadata.Title}", AppLogLevel.Action);
+
+                        MoveHistory? history = await MoveAndOrganizeAsync(
+                            file, metadata, destinationFolder, isOfflineMode, pauseCheck, cancellationToken);
+
+                        if (history != null)
+                        {
+                            result.Moved.Add(history);
+                            onStatus?.Invoke(new FileStatusUpdate(file, TransferStatus.Done, Path.GetFileName(history.NewFileName)));
                         }
                         else
                         {
-                            _log($"Organizing movie: {metadata.Title}", AppLogLevel.Action);
+                            result.Skipped.Add(file);
+                            onStatus?.Invoke(new FileStatusUpdate(file, TransferStatus.Skipped, "Target file already exists."));
                         }
-
-                        await MoveAndOrganizeAsync(file, metadata, destinationFolder, isOfflineMode, pauseCheck, cancellationToken);
                     }
                     catch (OperationCanceledException)
                     {
@@ -142,23 +170,28 @@ namespace ShowStasher.Services
                     catch (Exception ex)
                     {
                         _log($"Error processing '{Path.GetFileName(file)}': {ex.Message}", AppLogLevel.Error);
+                        result.Failed.Add(file);
+                        onStatus?.Invoke(new FileStatusUpdate(file, TransferStatus.Failed, ex.Message));
                     }
                     finally
                     {
                         processedCount++;
-                        double progressOffset = 1.0 + (processedCount / (double)totalFiles) * 99.0;
+                        double progressOffset = 1.0 + (processedCount / (double)selectedFiles.Count) * 99.0;
                         progress?.Report((int)progressOffset);
                     }
                 }
             }, cancellationToken);
 
             _log("Organization complete.", AppLogLevel.Success);
+            return result;
         }
-
-
 
         private IEnumerable<string> GetAllFiles(PreviewItem item)
         {
+            // Sidecar files travel with their video and must not be organized independently.
+            if (item.IsSidecar)
+                yield break;
+
             if (item.IsFile && !string.IsNullOrEmpty(item.SourcePath))
             {
                 yield return item.SourcePath;
@@ -186,7 +219,6 @@ namespace ShowStasher.Services
 
             if (!parsed.Type.Equals("Movie", StringComparison.OrdinalIgnoreCase))
             {
-                // Removed debug log for offline cache lookup for series/anime
                 var cached = await _dbService.GetCachedMetadataAsync(
                     normalizedKey, parsed.Type,
                     year: parsed.Year,
@@ -203,7 +235,6 @@ namespace ShowStasher.Services
             }
             else
             {
-                // Removed debug log for offline cache lookup for movie
                 var cached = await _dbService.GetCachedMetadataAsync(
                     normalizedKey, "movie",
                     year: parsed.Year,
@@ -222,7 +253,6 @@ namespace ShowStasher.Services
             return null;
         }
 
-
         private async Task<MediaMetadata?> EnsureMetadataInCacheAsync(ParsedMediaInfo parsed, bool isOfflineMode)
         {
             if (string.IsNullOrWhiteSpace(parsed.Title))
@@ -232,10 +262,9 @@ namespace ShowStasher.Services
             }
 
             string normalizedKey = NormalizeTitleKey(parsed.Title);
-            // Removed debug log for ensuring metadata
+
             try
             {
-                // --- check cache first ---
                 var cached = await _dbService.GetCachedMetadataAsync(normalizedKey, parsed.Type, parsed.Year, parsed.Season, parsed.Episode);
                 if (cached != null)
                 {
@@ -260,7 +289,7 @@ namespace ShowStasher.Services
                     try { fetched = await _jikanService.GetAnimeMetadataAsync(parsed.Title, parsed.Season, parsed.Episode); }
                     catch (Exception ex) { _log($"Jikan fetch failed: {parsed.Title} – {ex.Message}", AppLogLevel.Error); }
 
-                    if (fetched == null)
+                    if (fetched == null && _tmdbService != null)
                     {
                         try { fetched = await _tmdbService.GetSeriesMetadataAsync(parsed.Title, parsed.Season, parsed.Episode); }
                         catch (Exception ex) { _log($"TMDb fallback failed: {parsed.Title} – {ex.Message}", AppLogLevel.Error); }
@@ -268,8 +297,11 @@ namespace ShowStasher.Services
                 }
                 else if (parsed.Type.Equals("Series", StringComparison.OrdinalIgnoreCase))
                 {
-                    try { fetched = await _tmdbService.GetSeriesMetadataAsync(parsed.Title, parsed.Season, parsed.Episode); }
-                    catch (Exception ex) { _log($"TMDb series fetch failed: {parsed.Title} – {ex.Message}", AppLogLevel.Error); }
+                    if (_tmdbService != null)
+                    {
+                        try { fetched = await _tmdbService.GetSeriesMetadataAsync(parsed.Title, parsed.Season, parsed.Episode); }
+                        catch (Exception ex) { _log($"TMDb series fetch failed: {parsed.Title} – {ex.Message}", AppLogLevel.Error); }
+                    }
 
                     if (fetched == null)
                     {
@@ -279,8 +311,11 @@ namespace ShowStasher.Services
                 }
                 else
                 {
-                    try { fetched = await _tmdbService.GetMovieMetadataAsync(parsed.Title, parsed.Year); }
-                    catch (Exception ex) { _log($"TMDb movie fetch failed: {parsed.Title} – {ex.Message}", AppLogLevel.Error); }
+                    if (_tmdbService != null)
+                    {
+                        try { fetched = await _tmdbService.GetMovieMetadataAsync(parsed.Title, parsed.Year); }
+                        catch (Exception ex) { _log($"TMDb movie fetch failed: {parsed.Title} – {ex.Message}", AppLogLevel.Error); }
+                    }
                 }
 
                 if (fetched != null)
@@ -341,73 +376,212 @@ namespace ShowStasher.Services
             }
         }
 
+        /// <summary>
+        /// Moves one file according to the planner. Returns the history entry when a move
+        /// happened, or null when the target already existed.
+        /// </summary>
+        private async Task<MoveHistory?> MoveAndOrganizeAsync(
+            string filePath,
+            MediaMetadata metadata,
+            string destinationRoot,
+            bool isOfflineMode,
+            Func<Task>? pauseCheck,
+            CancellationToken cancellationToken)
+        {
+            DestinationPlan plan = _planner.Plan(metadata, filePath, destinationRoot, isOfflineMode);
+            Directory.CreateDirectory(plan.FolderPath);
 
+            string newFilePath = Path.Combine(plan.FolderPath, plan.FileName);
+            _log($"Generated filename: '{Path.GetFileName(newFilePath)}' in folder: '{plan.FolderPath}'", AppLogLevel.Info);
 
-        private async Task MoveAndOrganizeAsync(string filePath, MediaMetadata metadata, string destinationRoot, bool isOfflineMode, Func<Task>? pauseCheck = null, CancellationToken cancellationToken = default) 
-        { 
-            // Removed debug log for organizing file using metadata
-            string targetFolder = GetTargetFolder(destinationRoot, metadata, metadata.Type, isOfflineMode);
-            Directory.CreateDirectory(targetFolder);
+            bool overwriting = false;
 
-            string metadataRootFolder = metadata.Type == "Series"
-                ? Directory.GetParent(targetFolder)!.FullName
-                : targetFolder;
-
-            string extension = Path.GetExtension(filePath);
-            string newFileName = metadata.Type == "Series" && metadata.Season.HasValue && metadata.Episode.HasValue
-                ? GenerateEpisodeFilename(metadata, extension)
-                : $"{SanitizeFilename(ToTitleCase(isOfflineMode && !string.IsNullOrWhiteSpace(metadata.LookupKey) ? metadata.LookupKey : metadata.Title))}{extension}";
-
-            string newFilePath = Path.Combine(targetFolder, newFileName);
-
-            _log($"Generated filename: '{newFileName}' in folder: '{targetFolder}'", AppLogLevel.Info);
-
-            // Inside MoveAndOrganizeAsync: Find the block where the file is moved and update the method call
-            if (!File.Exists(newFilePath))
+            if (File.Exists(newFilePath))
             {
+                switch (_options.ConflictPolicy)
+                {
+                    case ConflictPolicy.Skip:
+                        _log($"Skipped moving: target already exists → '{newFilePath}'", AppLogLevel.Warning);
+                        SaveSynopsis(plan.ExtrasFolderPath, metadata, isOfflineMode);
+                        await SavePosterAsync(plan.ExtrasFolderPath, metadata, isOfflineMode);
+                        return null;
+
+                    case ConflictPolicy.Overwrite:
+                        overwriting = true;
+                        _log($"Overwriting existing file: '{newFilePath}'", AppLogLevel.Warning);
+                        break;
+
+                    case ConflictPolicy.Rename:
+                        newFilePath = DestinationPlanner.GetUniqueFilePath(newFilePath);
+                        _log($"Target exists; keeping both as '{Path.GetFileName(newFilePath)}'", AppLogLevel.Warning);
+                        break;
+                }
+            }
+
+            try
+            {
+                if (DestinationPlanner.IsSameVolume(filePath, newFilePath))
+                {
+                    // Same drive: a rename is instant and atomic. With Overwrite the
+                    // replace is atomic, so no window exists where both files are gone.
+                    File.Move(filePath, newFilePath, overwriting);
+                }
+                else
+                {
+                    // Copy next to the destination first when overwriting, so an
+                    // interrupted copy never destroys the file that is already there.
+                    string copyTarget = overwriting ? newFilePath + ".showstasher-tmp" : newFilePath;
+
+                    // A temp left behind by an interrupted earlier run must not make
+                    // this retry fail with "file already exists".
+                    if (overwriting && File.Exists(copyTarget))
+                        File.Delete(copyTarget);
+
+                    try
+                    {
+                        await CopyFileWithPauseAsync(filePath, copyTarget, pauseCheck, cancellationToken);
+
+                        if (overwriting)
+                            File.Move(copyTarget, newFilePath, overwrite: true);
+
+                        File.Delete(filePath);
+                    }
+                    catch
+                    {
+                        if (File.Exists(copyTarget))
+                        {
+                            try { File.Delete(copyTarget); } catch { /* best effort */ }
+                        }
+
+                        throw;
+                    }
+                }
+
+                _log($"Moved file:\nFROM: {filePath}\nTO:   {newFilePath}", AppLogLevel.Success);
+                MoveHistory history = await LogFileMoveToHistoryAsync(filePath, newFilePath, metadata);
+
+                // Subtitles are optional: a failed sidecar never removes the moved video.
+                await MoveSidecarsAsync(filePath, newFilePath, cancellationToken);
+
+                SaveSynopsis(plan.ExtrasFolderPath, metadata, isOfflineMode);
+                await SavePosterAsync(plan.ExtrasFolderPath, metadata, isOfflineMode);
+
+                return history;
+            }
+            catch (OperationCanceledException)
+            {
+                // The cross-volume copy cleaned up after itself above. The same-volume
+                // move is atomic, so there is nothing extra to delete here.
+                throw;
+            }
+        }
+
+        /// <summary>Moves subtitles and .nfo files next to the renamed video file.</summary>
+        private async Task MoveSidecarsAsync(string sourceVideoPath, string newVideoPath, CancellationToken cancellationToken)
+        {
+            string? targetFolder = Path.GetDirectoryName(newVideoPath);
+            if (string.IsNullOrEmpty(targetFolder))
+                return;
+
+            foreach (SidecarFile sidecar in _planner.FindSidecars(sourceVideoPath))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                string targetPath = Path.Combine(targetFolder, DestinationPlanner.BuildSidecarFileName(newVideoPath, sidecar));
+                bool overwritingSidecar = false;
+
+                if (File.Exists(targetPath))
+                {
+                    if (_options.ConflictPolicy == ConflictPolicy.Skip)
+                    {
+                        _log($"Sidecar already exists, left in place: '{targetPath}'", AppLogLevel.Warning);
+                        continue;
+                    }
+
+                    if (_options.ConflictPolicy == ConflictPolicy.Overwrite)
+                    {
+                        overwritingSidecar = true;
+                    }
+                    else
+                    {
+                        targetPath = GetUniqueSidecarPath(newVideoPath, sidecar, targetFolder);
+                        _log($"Sidecar exists; keeping both as '{Path.GetFileName(targetPath)}'", AppLogLevel.Warning);
+                    }
+                }
+
                 try
                 {
-                    // Replace the standard File.Move with a chunked copy
-                    await CopyFileWithPauseAsync(filePath, newFilePath, pauseCheck, cancellationToken);
+                    if (DestinationPlanner.IsSameVolume(sidecar.SourcePath, targetPath))
+                    {
+                        // Atomic on one volume: the existing sidecar is replaced in a
+                        // single step, never deleted ahead of time.
+                        File.Move(sidecar.SourcePath, targetPath, overwritingSidecar);
+                    }
+                    else
+                    {
+                        // Copy next to the target first, then swap, so a failed copy
+                        // cannot destroy the subtitle that is already in the library.
+                        string copyTarget = overwritingSidecar ? targetPath + ".showstasher-tmp" : targetPath;
 
-                    // Once the copy is complete, delete the original file to simulate a "Move"
-                    File.Delete(filePath);
+                        if (overwritingSidecar && File.Exists(copyTarget))
+                            File.Delete(copyTarget);
 
-                    _log($"Moved file:\nFROM: {filePath}\nTO:   {newFilePath}", AppLogLevel.Success);
+                        try
+                        {
+                            using (var source = new FileStream(sidecar.SourcePath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, true))
+                            using (var destination = new FileStream(copyTarget, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true))
+                            {
+                                await source.CopyToAsync(destination, 81920, cancellationToken);
+                            }
 
-                    await LogFileMoveToHistoryAsync(filePath, newFilePath, metadata);
+                            if (overwritingSidecar)
+                                File.Move(copyTarget, targetPath, overwrite: true);
+
+                            File.Delete(sidecar.SourcePath);
+                        }
+                        catch
+                        {
+                            if (File.Exists(copyTarget))
+                            {
+                                try { File.Delete(copyTarget); } catch { /* best effort */ }
+                            }
+
+                            throw;
+                        }
+                    }
+
+                    _log($"Moved sidecar: '{Path.GetFileName(sidecar.SourcePath)}' → '{Path.GetFileName(targetPath)}'", AppLogLevel.Info);
                 }
                 catch (OperationCanceledException)
                 {
-                    // Clean up partially written file
-                    if (File.Exists(newFilePath))
-                    {
-                        try
-                        {
-                            File.Delete(newFilePath);
-                        }
-                        catch (Exception cleanupEx)
-                        {
-                            _log($"Failed to clean up incomplete file '{newFilePath}': {cleanupEx.Message}", AppLogLevel.Error);
-                        }
-                    }
                     throw;
                 }
+                catch (Exception ex)
+                {
+                    _log($"Failed to move sidecar '{Path.GetFileName(sidecar.SourcePath)}': {ex.Message}", AppLogLevel.Warning);
+                }
             }
-            else
+        }
+
+        private static string GetUniqueSidecarPath(string newVideoPath, SidecarFile sidecar, string targetFolder)
+        {
+            string stem = Path.GetFileNameWithoutExtension(newVideoPath);
+
+            for (int i = 2; i < 1000; i++)
             {
-                _log($"Skipped moving: Target already exists → '{newFilePath}'", AppLogLevel.Warning);
+                string candidate = Path.Combine(targetFolder, $"{stem} ({i}){sidecar.Suffix}{sidecar.Extension}");
+                if (!File.Exists(candidate))
+                    return candidate;
             }
 
-            SaveSynopsis(metadataRootFolder, metadata, isOfflineMode);
-            await SavePosterAsync(metadataRootFolder, metadata, isOfflineMode);
+            throw new IOException($"Could not find a free sidecar name next to '{newVideoPath}'.");
         }
 
         private async Task CopyFileWithPauseAsync(string source, string destination, Func<Task>? pauseCheck, CancellationToken cancellationToken)
         {
             const int bufferSize = 81920; // 80 KB chunks
-            using FileStream sourceStream = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize, true);
-            using FileStream destinationStream = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize, true);
+            using FileStream sourceStream = new(source, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize, true);
+            using FileStream destinationStream = new(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize, true);
 
             byte[] buffer = new byte[bufferSize];
             int bytesRead;
@@ -416,18 +590,14 @@ namespace ShowStasher.Services
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                // 🌟 Check if the user paused the transfer before writing the next chunk
                 if (pauseCheck != null)
-                {
                     await pauseCheck();
-                }
 
                 await destinationStream.WriteAsync(buffer, 0, bytesRead, cancellationToken);
             }
         }
 
-        // 1. Update this method to accept the metadata object
-        private async Task LogFileMoveToHistoryAsync(string originalFilePath, string newFilePath, MediaMetadata metadata)
+        private async Task<MoveHistory> LogFileMoveToHistoryAsync(string originalFilePath, string newFilePath, MediaMetadata metadata)
         {
             var historyEntry = new MoveHistory
             {
@@ -436,8 +606,6 @@ namespace ShowStasher.Services
                 SourcePath = Path.GetDirectoryName(originalFilePath)!,
                 DestinationPath = Path.GetDirectoryName(newFilePath)!,
                 MovedAt = DateTime.UtcNow,
-
-                // 🌟 FIX: Map the metadata properties onto the history record
                 LookupKey = metadata.LookupKey,
                 Type = metadata.Type,
                 Season = metadata.Season,
@@ -445,77 +613,28 @@ namespace ShowStasher.Services
             };
 
             await _dbService.SaveMoveHistoryAsync(historyEntry);
+            return historyEntry;
         }
 
-
-
-        private static string SanitizeFilename(string name)
-        {
-            // Replace invalid filename chars with space, but allow apostrophes
-            foreach (char c in Path.GetInvalidFileNameChars())
-                if (c != '\'')
-                    name = name.Replace(c, ' ');
-            // Collapse multiple spaces/underscores
-            name = Regex.Replace(name, @"[_\s]{2,}", " ").Trim();
-            return name;
-        }
-
-        private string GetTargetFolder(string root, MediaMetadata metadata, string type, bool isOfflineMode)
-        {
-            string kind = type;
-
-            // Use filename in offline mode, server name in online mode
-            string titleBase = isOfflineMode && !string.IsNullOrWhiteSpace(metadata.LookupKey)
-                ? ToTitleCase(SanitizeFilename(metadata.LookupKey))
-                : ToTitleCase(SanitizeFilename(metadata.Title));
-
-            string safeTitle = metadata.Year.HasValue
-                ? $"{titleBase} ({metadata.Year.Value})"
-                : titleBase;
-
-            string initial = safeTitle.Length > 0
-                ? safeTitle[0].ToString(CultureInfo.InvariantCulture)
-                : "_";
-
-            // If first char is a digit, override initial to "1 - 1000"
-            if (char.IsDigit(initial[0]))
-            {
-                initial = "1 - 1000";
-            }
-
-            if (kind.Equals("Movie", StringComparison.OrdinalIgnoreCase))
-            {
-                return Path.Combine(root, "Movies", initial, safeTitle);
-            }
-            else if (kind.Equals("Series", StringComparison.OrdinalIgnoreCase))
-            {
-                string seasonFolder = metadata.Season.HasValue
-                    ? $"Season {metadata.Season.Value}"
-                    : "Season 1";
-                return Path.Combine(root, "TV Series", initial, safeTitle, seasonFolder);
-            }
-            else
-            {
-                return Path.Combine(root, "Unknown", safeTitle);
-            }
-        }
-
-        public async Task<ObservableCollection<PreviewItem>> GetDryRunTreeAsync(string sourceFolder, bool isOfflineMode)
+        public async Task<ObservableCollection<PreviewItem>> GetDryRunTreeAsync(
+            string sourceFolder,
+            bool isOfflineMode,
+            string? destinationRoot = null)
         {
             var rootItems = new ObservableCollection<PreviewItem>();
             var allFiles = Directory.GetFiles(sourceFolder, "*.*", SearchOption.AllDirectories);
             var addedExtras = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            string effectiveRoot = string.IsNullOrWhiteSpace(destinationRoot)
+                ? "PREVIEW DESTINATION"
+                : destinationRoot;
+            bool canDetectConflicts = !string.IsNullOrWhiteSpace(destinationRoot);
 
             foreach (var file in allFiles)
             {
-                string fileName = Path.GetFileName(file);
-
-                if (fileName.Equals("poster.jpg", StringComparison.OrdinalIgnoreCase) ||
-                    fileName.Equals("synopsis.txt", StringComparison.OrdinalIgnoreCase))
-                {
-                    // Removed debug log for skipped extra file
+                // Only real video files become edition targets; subtitles and artwork are
+                // picked up as sidecars of their video below.
+                if (!DestinationPlanner.IsMediaFile(file))
                     continue;
-                }
 
                 var parsed = FilenameParser.Parse(file);
                 if (string.IsNullOrWhiteSpace(parsed.Title))
@@ -548,70 +667,60 @@ namespace ShowStasher.Services
                     }
                 }
 
-                string extension = Path.GetExtension(file);
+                // The preview and the real move both go through the planner, so the tree
+                // is exactly the layout that will be created on disk.
+                DestinationPlan plan = _planner.Plan(metadata, file, effectiveRoot, isOfflineMode);
+                string[] folderParts = plan.RelativeFolderPath.Split(Path.DirectorySeparatorChar);
 
-                // --- Build folder path and file name for the preview tree ---
-                string relativeFolderPath;
-                string fileNameForPreview;
-                string extrasFolderPath = null; // folder for poster/synopsis
+                // Show what the conflict policy will actually do to a taken name.
+                string previewFileName = plan.FileName;
+                string? conflictNote = null;
 
-                if (metadata.Type == "Series" && metadata.Season.HasValue)
+                if (canDetectConflicts && File.Exists(Path.Combine(plan.FolderPath, plan.FileName)))
                 {
-                    // TV Series/S/Secrets/Season 1
-                    string firstLetterFolder = (metadata.Title?[0].ToString().ToUpper() ?? "Unknown");
-                    string seriesFolder = metadata.Title ?? parsed.Title;
-                    string seasonFolder = $"Season {metadata.Season.Value}"; // no zero padding
+                    switch (_options.ConflictPolicy)
+                    {
+                        case ConflictPolicy.Skip:
+                            conflictNote = "exists · will be skipped";
+                            break;
 
-                    relativeFolderPath = Path.Combine("PREVIEW DESTINATION", "TV Series", firstLetterFolder, seriesFolder, seasonFolder);
+                        case ConflictPolicy.Overwrite:
+                            conflictNote = "exists · will be replaced";
+                            break;
 
-                    // Episode filename
-                    fileNameForPreview = GenerateEpisodeFilename(metadata, extension); // e.g., 01 - Pilot.mkv
-
-                    // Extras folder is the series root, not the season folder
-                    extrasFolderPath = Path.Combine("PREVIEW DESTINATION", "TV Series", firstLetterFolder, seriesFolder);
-                }
-                else
-                {
-                    // Movies/A/Anaconda (2025)/Anaconda.mkv
-                    string firstLetterFolder = (metadata.Title?[0].ToString().ToUpper() ?? "Unknown");
-
-                    // Use proper title-casing for folder and filename
-                    string movieTitle = metadata.Title ?? parsed.Title;
-                    string titleCased = ToTitleCase(movieTitle); // helper method below
-
-                    string movieFolder = titleCased;
-                    if (metadata.Year.HasValue)
-                        movieFolder += $" ({metadata.Year.Value})";
-
-                    relativeFolderPath = Path.Combine("PREVIEW DESTINATION", "Movies", firstLetterFolder, movieFolder);
-
-                    // Filename is now title-cased + extension
-                    fileNameForPreview = titleCased + extension;
-
-                    // Extras folder is the movie folder itself
-                    extrasFolderPath = relativeFolderPath;
+                        case ConflictPolicy.Rename:
+                            string unique = DestinationPlanner.GetUniqueFilePath(Path.Combine(plan.FolderPath, plan.FileName));
+                            previewFileName = Path.GetFileName(unique);
+                            conflictNote = "exists · will be kept as a copy";
+                            break;
+                    }
                 }
 
+                AddFileToPreviewTree(
+                    rootItems,
+                    folderParts.Append(previewFileName).ToArray(),
+                    file,
+                    previewFileName,
+                    conflictNote: conflictNote,
+                    destinationRoot: destinationRoot);
 
-                // Split into path parts for the tree
-                var pathParts = relativeFolderPath.Split(Path.DirectorySeparatorChar);
-
-                // Remove apostrophes from folder names
-                for (int i = 0; i < pathParts.Length; i++)
-                    pathParts[i] = pathParts[i].Replace("'", "");
-
-                // Add the actual file to the preview tree
-                AddFileToPreviewTree(rootItems, pathParts.Append(fileNameForPreview).ToArray(), file, fileNameForPreview);
-
-                // --- Add poster.jpg and synopsis.txt in extrasFolderPath ---
-                if (!addedExtras.Contains(extrasFolderPath))
+                foreach (SidecarFile sidecar in _planner.FindSidecars(file))
                 {
-                    addedExtras.Add(extrasFolderPath);
+                    // Subtitles follow the name the video will actually get (including
+                    // any "(2)" added by the rename policy).
+                    string sidecarName = DestinationPlanner.BuildSidecarFileName(previewFileName, sidecar);
+                    AddFileToPreviewTree(
+                        rootItems,
+                        folderParts.Append(sidecarName).ToArray(),
+                        sidecar.SourcePath,
+                        sidecarName,
+                        isSidecar: true,
+                        destinationRoot: destinationRoot);
+                }
 
-                    var extrasParts = extrasFolderPath.Split(Path.DirectorySeparatorChar)
-                        .Select(p => p.Replace("'", "")) // just in case
-                        .ToArray();
-
+                if (addedExtras.Add(plan.RelativeExtrasFolderPath))
+                {
+                    string[] extrasParts = plan.RelativeExtrasFolderPath.Split(Path.DirectorySeparatorChar);
                     AddFileToPreviewTree(rootItems, extrasParts.Append("synopsis.txt").ToArray(), null);
                     AddFileToPreviewTree(rootItems, extrasParts.Append("poster.jpg").ToArray(), null);
                 }
@@ -620,40 +729,14 @@ namespace ShowStasher.Services
             return rootItems;
         }
 
-
-
-
-        private string GenerateEpisodeFilename(MediaMetadata metadata, string extension)
-        {
-            if (!metadata.Season.HasValue || !metadata.Episode.HasValue)
-                throw new InvalidOperationException("GenerateEpisodeFilename called without Season/Episode");
-
-            string epNum = metadata.Episode.Value.ToString("D2");
-            string rawTitle = metadata.EpisodeTitle ?? "";
-            string epTitle = string.IsNullOrWhiteSpace(rawTitle)
-                ? ""
-                : SanitizeFilename(ToTitleCase(rawTitle));
-
-            if (!string.IsNullOrEmpty(epTitle) &&
-                Regex.IsMatch(epTitle, @"^(Episode|Ep|E)\s*\d+$", RegexOptions.IgnoreCase))
-            {
-                // Removed debug log for ignored generic episode title
-                epTitle = "";
-            }
-
-            return string.IsNullOrEmpty(epTitle)
-                ? $"{epNum}{extension}"
-                : $"{epNum} - {epTitle}{extension}";
-        }
-
-
-
-
         private void AddFileToPreviewTree(
             ObservableCollection<PreviewItem> rootItems,
             string[] pathParts,
             string? sourceFile,
-            string? renamedFilename = null)
+            string? renamedFilename = null,
+            bool isSidecar = false,
+            string? conflictNote = null,
+            string? destinationRoot = null)
         {
             var current = rootItems;
             PreviewItem? currentParent = null;
@@ -673,9 +756,12 @@ namespace ShowStasher.Services
                     {
                         string originalName = Path.GetFileNameWithoutExtension(sourceFile);
                         string extension = Path.GetExtension(sourceFile);
-                        string displayRenamedBase = renamedFilename ?? originalName;
-                        nodeName = $"{originalName} → {displayRenamedBase}";
-                        folderOrFileForPath = displayRenamedBase + extension;
+                        string renamedBase = renamedFilename != null
+                            ? Path.GetFileNameWithoutExtension(renamedFilename)
+                            : originalName;
+
+                        nodeName = $"{originalName} → {renamedBase}";
+                        folderOrFileForPath = renamedBase + extension;
                     }
                     else
                     {
@@ -685,19 +771,22 @@ namespace ShowStasher.Services
                 }
                 else
                 {
-                    string folderName = ToTitleCase(rawPart);
-                    nodeName = folderName;
-                    folderOrFileForPath = folderName;
+                    // Show the folder exactly as it will appear on disk.
+                    nodeName = rawPart;
+                    folderOrFileForPath = rawPart;
                 }
 
                 accumulatedPathSegments.Add(folderOrFileForPath);
-                string destinationPath = Path.Combine(accumulatedPathSegments.ToArray());
+                string relativePath = Path.Combine(accumulatedPathSegments.ToArray());
+                string destinationPath = string.IsNullOrWhiteSpace(destinationRoot)
+                    ? relativePath
+                    : Path.Combine(destinationRoot, relativePath);
 
                 var existing = current.FirstOrDefault(p =>
                     string.Equals(p.Name, nodeName, StringComparison.OrdinalIgnoreCase)
                     && p.IsFile == isLast);
 
-                bool shouldShowCheckbox = (i >= 3) && (!isLast || sourceFile != null);
+                bool shouldShowCheckbox = (i >= 3) && (!isLast || sourceFile != null) && !isSidecar;
 
                 if (existing == null)
                 {
@@ -708,34 +797,40 @@ namespace ShowStasher.Services
                                        ? Path.GetFileNameWithoutExtension(sourceFile)
                                        : null,
                         RenamedName = isLast && sourceFile != null
-                                      ? (renamedFilename ?? Path.GetFileNameWithoutExtension(sourceFile))
+                                      ? (renamedFilename != null
+                                            ? Path.GetFileNameWithoutExtension(renamedFilename)
+                                            : Path.GetFileNameWithoutExtension(sourceFile))
                                       : null,
                         IsFile = isLast,
                         IsFolder = !isLast,
+                        IsSidecar = isSidecar,
                         SourcePath = isLast ? sourceFile : null,
                         DestinationPath = destinationPath,
                         Children = new ObservableCollection<PreviewItem>(),
                         ShowCheckbox = shouldShowCheckbox,
                         IsChecked = true,
+                        ConflictNote = isLast ? conflictNote ?? string.Empty : string.Empty,
                         Parent = currentParent
                     };
                     current.Add(existing);
                 }
                 else
                 {
-                    // Update flags/properties in case reused. Also update ShowCheckbox each time.
                     existing.IsFile = isLast;
                     existing.IsFolder = !isLast;
+                    existing.IsSidecar = isSidecar;
                     existing.DestinationPath = destinationPath;
                     existing.Parent = currentParent;
-
                     existing.ShowCheckbox = shouldShowCheckbox;
+                    existing.ConflictNote = isLast ? conflictNote ?? string.Empty : string.Empty;
 
                     if (isLast)
                     {
                         existing.SourcePath = sourceFile;
-                        existing.OriginalName = Path.GetFileNameWithoutExtension(sourceFile!);
-                        existing.RenamedName = renamedFilename ?? Path.GetFileNameWithoutExtension(sourceFile!);
+                        existing.OriginalName = sourceFile != null ? Path.GetFileNameWithoutExtension(sourceFile) : null;
+                        existing.RenamedName = renamedFilename != null
+                            ? Path.GetFileNameWithoutExtension(renamedFilename)
+                            : (sourceFile != null ? Path.GetFileNameWithoutExtension(sourceFile) : null);
                     }
                     else
                     {
@@ -750,117 +845,10 @@ namespace ShowStasher.Services
             }
         }
 
-
-
-        public string GetRelativeDestinationPath(string sourceFilePath, MediaMetadata metadata, bool isOfflineMode)
-        {
-            string extension = Path.GetExtension(sourceFilePath) ?? "";
-
-            // Decide which title to use: offline → original filename, online → TMDb title
-            string titleToUse = isOfflineMode && !string.IsNullOrWhiteSpace(metadata.LookupKey)
-                ? metadata.LookupKey
-                : metadata.Title;
-
-            if (metadata.Type == "Movie")
-            {
-                string safeTitle = ToTitleCase(Sanitize(titleToUse));
-
-                // Try to extract the year
-                string yearPart = "";
-                if (TryGetYearFromMetadata(metadata, out int metaYear) && metaYear > 0)
-                {
-                    yearPart = metaYear.ToString();
-                }
-                else
-                {
-                    // Fallback: Extract from original filename
-                    string originalBase = Path.GetFileNameWithoutExtension(sourceFilePath);
-                    var yearMatch = Regex.Match(originalBase, @"\b(19|20)\d{2}\b");
-                    if (yearMatch.Success)
-                    {
-                        yearPart = yearMatch.Value;
-                      }
-                }
-
-                string folderName = string.IsNullOrEmpty(yearPart) ? safeTitle : $"{safeTitle} ({yearPart})";
-                string newFileName = $"{safeTitle}{extension}";
-                var firstLetter = GetFirstLetter(safeTitle);
-                return Path.Combine("Movies", firstLetter, folderName, newFileName);
-            }
-            else if (metadata.Type == "Series")
-            {
-                string epNum = metadata.Episode?.ToString("D2") ?? "00";
-                string episodeTitle = metadata.EpisodeTitle ?? "";
-                bool isGeneric = Regex.IsMatch(episodeTitle, @"^Episode\s*\d+$", RegexOptions.IgnoreCase);
-
-                string safeEpisodeTitle = isGeneric || string.IsNullOrWhiteSpace(episodeTitle)
-                    ? epNum
-                    : $"{epNum} - {Sanitize(episodeTitle)}";
-
-                var episodeFile = $"{safeEpisodeTitle}{extension}";
-                var firstLetter = GetFirstLetter(titleToUse);
-
-                return Path.Combine("TV Series", firstLetter, titleToUse, $"Season {metadata.Season}", episodeFile);
-            }
-            else
-            {
-                // Fallback
-                return Path.GetFileName(sourceFilePath);
-            }
-        }
-
-
-        private bool TryGetYearFromMetadata(MediaMetadata metadata, out int year)
-        {
-            year = 0;
-            if (!string.IsNullOrEmpty(metadata.Year.ToString()))
-            {
-                var match = Regex.Match(metadata.Year.ToString(), @"\b(19|20)\d{2}\b");
-                if (match.Success && int.TryParse(match.Value, out year))
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-
-        private string GetFirstLetter(string title)
-        {
-            if (string.IsNullOrWhiteSpace(title))
-                return "#";
-
-            char first = title.Trim()[0];
-
-            if (char.IsDigit(first))
-                return "1 - 1000";
-
-            if (char.IsLetter(first))
-                return char.ToUpperInvariant(first).ToString();
-
-            return "#";
-        }
-
-
-        private string Sanitize(string input)
-        {
-            foreach (char c in Path.GetInvalidFileNameChars())
-            {
-                if (c == '\'') // Allow apostrophe
-                    continue;
-                input = input.Replace(c, '_');
-            }
-            return input;
-        }
-
-
         private void SaveSynopsis(string folder, MediaMetadata metadata, bool isOfflineMode)
         {
             if (isOfflineMode)
-            {
-                // Removed debug log for skipping synopsis save in offline mode
                 return;
-            }
 
             if (string.IsNullOrWhiteSpace(metadata.Synopsis))
             {
@@ -870,11 +858,10 @@ namespace ShowStasher.Services
 
             string synopsisPath = Path.Combine(folder, "synopsis.txt");
 
-            // Removed debug logs for writing synopsis details
             if (!File.Exists(synopsisPath))
             {
                 File.WriteAllText(synopsisPath,
-                    $"{ToTitleCase(metadata.Title)} \n" +
+                    $"{DestinationPlanner.ToTitleCase(metadata.Title)} \n" +
                     $"PG Rating: {metadata.PG} \n" +
                     $"User Score: {metadata.Rating}/100 \n" +
                     $"Cast: {metadata.Cast} \n\n" +
@@ -882,20 +869,12 @@ namespace ShowStasher.Services
 
                 _log($"Saved synopsis.txt for '{metadata.Title}' in '{folder}'", AppLogLevel.Success);
             }
-            else
-            {
-                // Removed debug log for synopsis.txt already exists
-            }
         }
-
 
         private async Task SavePosterAsync(string folder, MediaMetadata metadata, bool isOfflineMode)
         {
-            if (isOfflineMode)
-            {
-                // Removed debug log for skipping poster download in offline mode
+            if (isOfflineMode || _tmdbService == null)
                 return;
-            }
 
             if (string.IsNullOrWhiteSpace(metadata.PosterUrl))
             {
@@ -911,54 +890,15 @@ namespace ShowStasher.Services
                 await _tmdbService.DownloadPosterAsync(metadata.PosterUrl, posterPath);
                 _log($"Poster saved for '{metadata.Title}'", AppLogLevel.Success);
             }
-            else
-            {
-                // Removed debug log for poster already exists
-            }
         }
-
-
-        private static string ToTitleCase(string input)
-        {
-            if (string.IsNullOrWhiteSpace(input))
-                return string.Empty;
-
-            var words = input.Split(' ');
-            var result = new List<string>();
-
-            foreach (var word in words)
-            {
-                if (string.IsNullOrWhiteSpace(word))
-                {
-                    result.Add(word);
-                    continue;
-                }
-
-                if (word.Length == 1)
-                {
-                    result.Add(char.ToUpper(word[0]).ToString());
-                }
-                else
-                {
-                    // Capitalize the first letter, leave the rest as-is
-                    result.Add(char.ToUpper(word[0]) + word.Substring(1));
-                }
-            }
-
-            return string.Join(" ", result);
-        }
-
 
         private string NormalizeTitleKey(string? title)
         {
             if (string.IsNullOrWhiteSpace(title))
-                return ""; // or "" if you prefer empty key
+                return "";
 
             return Regex.Replace(title.ToLowerInvariant(), @"[^\w\s']", "")
                         .Trim();
         }
-
-
     }
-
 }

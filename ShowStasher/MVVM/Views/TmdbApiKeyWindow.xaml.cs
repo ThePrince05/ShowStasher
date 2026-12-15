@@ -22,6 +22,8 @@ namespace ShowStasher.MVVM.Views
         public TmdbApiKeyWindow()
         {
             InitializeComponent();
+
+            Loaded += (_, _) => ShowStasher.Services.ThemeService.ApplyWindowChrome(this);
         }
 
         private void Cancel_Click(object sender, RoutedEventArgs e)

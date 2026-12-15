@@ -57,9 +57,9 @@
     </Window.Resources>
 
     <Border x:Name="RootBorder"
-            Background="White"
+            Background="{DynamicResource ThemeWindowBg}"
             CornerRadius="12"
-            BorderBrush="#DDD"
+            BorderBrush="{DynamicResource ThemeBorder}"
             BorderThickness="1"
             ClipToBounds="True">
         <Grid>
@@ -69,8 +69,8 @@
             </Grid.RowDefinitions>
 
             <Border Grid.Row="0"
-                    Background="#FBFCFD"
-                    BorderBrush="LightGray"
+                    Background="{DynamicResource ThemeHeaderBg}"
+                    BorderBrush="{DynamicResource ThemeHeaderBorder}"
                     BorderThickness="0,0,0,1"
                     CornerRadius="12,12,0,0"
                     MouseDown="TitleBar_MouseDown">
@@ -90,20 +90,24 @@
                                    FontFamily="Inter"
                                    FontWeight="ExtraBold"
                                    VerticalAlignment="Center"
-                                   Foreground="#1E293B" />
+                                   Foreground="{DynamicResource ThemeTextPrimary}" />
                     </StackPanel>
 
-                    <StackPanel Grid.Column="1" Orientation="Horizontal">
-                        <Button Width="40" Height="40" Background="Transparent" BorderThickness="0" Click="Minimize_Click">
-                            <svgc:SvgViewbox Source="/Assets/SVG/minimize.svg" Width="16" Height="16" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="0,0,6,0">
+                        <Button Style="{StaticResource TitleBarButton}" Click="Minimize_Click" ToolTip="Minimize">
+                            <Viewbox Style="{StaticResource TitleBarIconViewbox}">
+                                <Path Data="{StaticResource IconMinimizeGeometry}" Style="{StaticResource TitleBarIconPath}" />
+                            </Viewbox>
                         </Button>
-                        <Button Width="40" Height="40" Background="Transparent" BorderThickness="0" Click="MaximizeRestore_Click">
-                            <svgc:SvgViewbox Source="/Assets/SVG/maximize.svg" Width="16" Height="16" />
+                        <Button Style="{StaticResource TitleBarButton}" Click="MaximizeRestore_Click" ToolTip="Maximize">
+                            <Viewbox Style="{StaticResource TitleBarIconViewbox}">
+                                <Path Data="{StaticResource IconMaximizeGeometry}" Style="{StaticResource TitleBarIconPath}" />
+                            </Viewbox>
                         </Button>
-                        <Button Width="40" Height="40" Background="Transparent" BorderThickness="0" Click="Close_Click">
-                            <svgc:SvgViewbox Source="/Assets/SVG/close.svg"
-                                Width="16"
-                                Height="16" />
+                        <Button Style="{StaticResource TitleBarButton}" Click="Close_Click" ToolTip="Close">
+                            <Viewbox Style="{StaticResource TitleBarIconViewbox}">
+                                <Path Data="{StaticResource IconCloseGeometry}" Style="{StaticResource TitleBarIconPath}" />
+                            </Viewbox>
                         </Button>
                     </StackPanel>
                 </Grid>
@@ -130,8 +134,8 @@
                     <Button Content="Cancel"
                             Width="90"
                             Height="35"
-                            Background="#F1F5F9"
-                            Foreground="#475569"
+                            Background="{DynamicResource ThemeChipBg}"
+                            Foreground="{DynamicResource ThemeChipText}"
                             FontFamily="Inter"
                             FontWeight="Bold"
                             Style="{StaticResource RoundedButton}"
@@ -140,7 +144,8 @@
                 </StackPanel>
 
                 <TreeView ItemsSource="{Binding RootItems}"
-                          Background="White"
+                          Background="{DynamicResource ThemeWindowBg}"
+                          Foreground="{DynamicResource ThemeTextPrimary}"
                           BorderThickness="0"
                           Margin="20,20,20,0">
                     <TreeView.Resources>
@@ -161,6 +166,15 @@
 
                                 <ContentControl Content="{Binding}"
                                                 ContentTemplateSelector="{StaticResource PreviewItemTemplateSelector}" />
+
+                                <TextBlock Text="{Binding ConflictNote}"
+                                           Margin="8,0,0,0"
+                                           FontFamily="Inter"
+                                           FontSize="10"
+                                           FontWeight="Bold"
+                                           Foreground="#FBBF24"
+                                           VerticalAlignment="Center"
+                                           Visibility="{Binding HasConflict, Converter={StaticResource BoolToVisibilityConverter}}" />
                             </StackPanel>
                         </HierarchicalDataTemplate>
                     </TreeView.Resources>

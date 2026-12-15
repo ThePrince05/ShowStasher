@@ -8,8 +8,10 @@
         xmlns:behaviours="clr-namespace:ShowStasher.Helpers"
         xmlns:svgc="http://sharpvectors.codeplex.com/svgc/"
         Title="ShowStasher"
-        Height="500"
-        Width="600"
+        Height="690"
+        Width="640"
+        MinHeight="600"
+        MinWidth="560"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
@@ -57,7 +59,7 @@
                                                 <Border
                                     Margin="2"
                                     CornerRadius="3"
-                                    Background="#4B5563"/>
+                                    Background="{DynamicResource ThemeScrollThumb}"/>
                                             </ControlTemplate>
                                         </Thumb.Template>
                                     </Thumb>
@@ -135,7 +137,7 @@
                         <StackPanel Orientation="Horizontal">
                             <Grid x:Name="TrackGrid" Width="42" Height="22" VerticalAlignment="Center">
                                 <Border x:Name="TrackBorder"
-                                Background="#CBD5E1"
+                                Background="{DynamicResource ThemeToggleTrackOff}"
                                 CornerRadius="11"
                                 SnapsToDevicePixels="True"/>
                                 <Border x:Name="Thumb"
@@ -159,7 +161,7 @@
                                Text="Off"
                                FontFamily="Inter"
                                FontSize="12"
-                               Foreground="#1E293B"
+                               Foreground="{DynamicResource ThemeTextPrimary}"
                                FontWeight="Medium"
                                VerticalAlignment="Center"
                                Margin="8,0,0,0"/>
@@ -167,7 +169,7 @@
 
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="TrackBorder" Property="Background" Value="#94A3B8"/>
+                                <Setter TargetName="TrackBorder" Property="Background" Value="{DynamicResource ThemeToggleTrackOn}"/>
                                 <Setter TargetName="StatusText" Property="Text" Value="On"/>
 
                                 <Trigger.EnterActions>
@@ -203,6 +205,108 @@
             </Setter>
         </Style>
 
+        <Style x:Key="WatchFolderToggle"
+               TargetType="ToggleButton">
+            <Setter Property="Background"
+                    Value="{DynamicResource ThemeButtonBg}" />
+            <Setter Property="BorderBrush"
+                    Value="{DynamicResource ThemeButtonBorder}" />
+            <Setter Property="Foreground"
+                    Value="{DynamicResource ThemeChipText}" />
+            <Setter Property="Cursor"
+                    Value="Hand" />
+            <Setter Property="Focusable"
+                    Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="WatchChrome"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="10"
+                                Padding="12,0"
+                                SnapsToDevicePixels="True">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+
+                                <Viewbox Grid.Column="0"
+                                         Width="15"
+                                         Height="15"
+                                         Margin="0,0,7,0"
+                                         VerticalAlignment="Center">
+                                    <Grid Width="24" Height="24">
+                                        <Path x:Name="WatchEyeLens"
+                                              Data="M12,4.5 C6.9,4.5 2.6,7.6 1,12 C2.6,16.4 6.9,19.5 12,19.5 C17.1,19.5 21.4,16.4 23,12 C21.4,7.6 17.1,4.5 12,4.5 Z"
+                                              Stroke="{DynamicResource ThemeTextSecondary}"
+                                              StrokeThickness="1.8"
+                                              Fill="Transparent" />
+                                        <Ellipse x:Name="WatchEyePupil"
+                                                 Width="6"
+                                                 Height="6"
+                                                 Fill="{DynamicResource ThemeTextSecondary}" />
+                                    </Grid>
+                                </Viewbox>
+
+                                <StackPanel Grid.Column="1"
+                                            VerticalAlignment="Center">
+                                    <TextBlock x:Name="WatchLabel"
+                                               Text="WATCH FOLDER"
+                                               FontFamily="Inter"
+                                               FontSize="11"
+                                               FontWeight="Bold"
+                                               Foreground="{DynamicResource ThemeChipText}"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock x:Name="WatchDetail"
+                                               Text="{TemplateBinding Content}"
+                                               FontFamily="Inter"
+                                               FontSize="9"
+                                               Foreground="{DynamicResource ThemeTextMuted}"
+                                               TextTrimming="CharacterEllipsis"
+                                               Margin="0,1,0,0" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="WatchChrome"
+                                        Property="Background"
+                                        Value="{DynamicResource ThemeButtonHover}" />
+                            </Trigger>
+
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="WatchChrome"
+                                        Property="Background"
+                                        Value="{DynamicResource ThemeInputBg}" />
+                                <Setter TargetName="WatchChrome"
+                                        Property="BorderBrush"
+                                        Value="{DynamicResource ThemeSuccess}" />
+                                <Setter TargetName="WatchLabel"
+                                        Property="Text"
+                                        Value="WATCHING" />
+                                <Setter TargetName="WatchLabel"
+                                        Property="Foreground"
+                                        Value="{DynamicResource ThemeSuccess}" />
+                                <Setter TargetName="WatchEyeLens"
+                                        Property="Stroke"
+                                        Value="{DynamicResource ThemeSuccess}" />
+                                <Setter TargetName="WatchEyePupil"
+                                        Property="Fill"
+                                        Value="{DynamicResource ThemeSuccess}" />
+                                <Setter TargetName="WatchDetail"
+                                        Property="Foreground"
+                                        Value="{DynamicResource ThemeSuccess}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <Style x:Key="RoundedButton"
                TargetType="Button">
             <Setter Property="BorderThickness"
@@ -226,7 +330,7 @@
         <Style x:Key="ModernProgressBar"
        TargetType="ProgressBar">
             <Setter Property="Height" Value="12"/>
-            <Setter Property="Background" Value="#E2E8F0"/>
+            <Setter Property="Background" Value="{DynamicResource ThemeProgressTrack}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ProgressBar">
@@ -237,7 +341,7 @@
                             CornerRadius="6"/>
 
                             <!-- Fill -->
-                            <Border Background="#3B82F6"
+                            <Border Background="{DynamicResource ThemeAccent}"
                             CornerRadius="6"
                             HorizontalAlignment="Left">
                                 <Border.Width>
@@ -256,7 +360,7 @@
                         FontFamily="Inter"
                         FontWeight="Bold"
                         FontSize="12"
-                        Foreground="#1E293B"
+                        Foreground="{DynamicResource ThemeTextPrimary}"
                         Text="{Binding Value,
                                        RelativeSource={RelativeSource TemplatedParent},
                                        StringFormat={}{0:0}%}" />
@@ -274,9 +378,9 @@
     </Window.TaskbarItemInfo>
     
     <Border x:Name="RootBorder"
-            Background="White"
+            Background="{DynamicResource ThemeWindowBg}"
             CornerRadius="12"
-            BorderBrush="#DDD"
+            BorderBrush="{DynamicResource ThemeBorder}"
             BorderThickness="1"
             ClipToBounds="True">
         <Grid>
@@ -287,8 +391,8 @@
             </Grid.RowDefinitions>
 
             <Border Grid.Row="0"
-                    Background="#FBFCFD"
-                    BorderBrush="LightGray"
+                    Background="{DynamicResource ThemeHeaderBg}"
+                    BorderBrush="{DynamicResource ThemeHeaderBorder}"
                     BorderThickness="0,0,0,1"
                     CornerRadius="12,12,0,0"
                     MouseDown="TitleBar_MouseDown">
@@ -311,51 +415,61 @@
                                    FontFamily="Inter"
                                    FontWeight="ExtraBold"
                                    VerticalAlignment="Center"
-                                   Foreground="#1E293B" />
+                                   Foreground="{DynamicResource ThemeTextPrimary}" />
                     </StackPanel>
 
                     <StackPanel Grid.Column="1"
-                                Orientation="Horizontal">
-                        <Button Width="40"
-                                Height="40"
-                                Background="Transparent"
-                                BorderThickness="0"
-                                Focusable="False">
-                            <svgc:SvgViewbox Source="/Assets/SVG/dark-mode.svg"
-                                             Width="16"
-                                             Height="16" />
-                        </Button>
-                        <Button Width="40"
-                                Height="40"
-                                Background="Transparent"
-                                BorderThickness="0"
-                                Click="Minimize_Click"
-                                Focusable="False">
-                            <svgc:SvgViewbox Source="/Assets/SVG/minimize.svg"
-                                             Width="16"
-                                             Height="16" />
-                            
-                        </Button>
-                        <Button Width="40"
-                                Height="40"
-                                Background="Transparent"
-                                BorderThickness="0"
-                                Click="MaximizeRestore_Click"
-                                Focusable="False">
-                            <svgc:SvgViewbox Source="/Assets/SVG/maximize.svg"
-                                             Width="16"
-                                             Height="16" />
+                                Orientation="Horizontal"
+                                Margin="0,0,6,0">
+                        <Button x:Name="DarkModeButton"
+                                Style="{StaticResource TitleBarButton}"
+                                Click="DarkMode_Click"
+                                ToolTip="Switch to dark mode">
+                            <Grid>
+                                <Viewbox x:Name="MoonIcon"
+                                         Style="{StaticResource TitleBarIconViewbox}">
+                                    <Path Data="{StaticResource IconMoonGeometry}"
+                                          Fill="{DynamicResource ThemeTitleIcon}" />
+                                </Viewbox>
+                                <Viewbox x:Name="SunIcon"
+                                         Style="{StaticResource TitleBarIconViewbox}"
+                                         Visibility="Collapsed">
+                                    <Path Data="{StaticResource IconSunGeometry}"
+                                          Stroke="{DynamicResource ThemeTitleIcon}"
+                                          StrokeThickness="1.6"
+                                          StrokeStartLineCap="Round"
+                                          StrokeEndLineCap="Round"
+                                          StrokeLineJoin="Round" />
+                                </Viewbox>
+                            </Grid>
                         </Button>
 
-                        <Button Width="40"
-                                Height="40"
-                                Background="Transparent"
-                                BorderThickness="0"
-                                Click="OptionsButton_Click"
-                                Focusable="False">
-                            <svgc:SvgViewbox Source="/Assets/SVG/more.svg"
-                                             Width="16"
-                                             Height="16" />
+                        <Button Style="{StaticResource TitleBarButton}"
+                                Click="Minimize_Click"
+                                ToolTip="Minimize">
+                            <Viewbox Style="{StaticResource TitleBarIconViewbox}">
+                                <Path Data="{StaticResource IconMinimizeGeometry}"
+                                      Style="{StaticResource TitleBarIconPath}" />
+                            </Viewbox>
+                        </Button>
+
+                        <Button x:Name="MaximizeButton"
+                                Style="{StaticResource TitleBarButton}"
+                                Click="MaximizeRestore_Click"
+                                ToolTip="Maximize">
+                            <Viewbox Style="{StaticResource TitleBarIconViewbox}">
+                                <Path Data="{StaticResource IconMaximizeGeometry}"
+                                      Style="{StaticResource TitleBarIconPath}" />
+                            </Viewbox>
+                        </Button>
+
+                        <Button Style="{StaticResource TitleBarButton}"
+                                Click="Close_Click"
+                                ToolTip="Close">
+                            <Viewbox Style="{StaticResource TitleBarIconViewbox}">
+                                <Path Data="{StaticResource IconCloseGeometry}"
+                                      Style="{StaticResource TitleBarIconPath}" />
+                            </Viewbox>
                         </Button>
                     </StackPanel>
                 </Grid>
@@ -385,26 +499,33 @@
                         <TextBlock Text="Source Folder"
                    FontFamily="Inter"
                    FontWeight="Bold"
-                   Foreground="#FF334155"
+                   Foreground="{DynamicResource ThemeTextTertiary}"
                    Margin="5,0,0,0" />
 
-                        <Border Margin="0,8,0,0"
-                Background="#F8FAFC"
-                BorderBrush="#E2E8F0"
+                        <Border x:Name="SourceDropBorder"
+                                Margin="0,8,0,0"
+                Background="{DynamicResource ThemeInputBg}"
+                BorderBrush="{DynamicResource ThemeInputBorder}"
                 BorderThickness="1"
                 CornerRadius="14"
-                Padding="14,4,8,4">
+                Padding="14,4,8,4"
+                AllowDrop="True"
+                DragOver="Source_DragOver"
+                DragLeave="DropZone_DragLeave"
+                Drop="Source_Drop">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
 
                                 <TextBox Grid.Column="0"
                          Text="{Binding SourcePath}"
+                         ToolTip="Drag a folder here, or use Browse"
                          FontFamily="Inter"
                          FontSize="14"
-                         Foreground="#1E293B"
+                         Foreground="{DynamicResource ThemeTextPrimary}"
                          IsReadOnly="True"
                          Background="Transparent"
                          BorderThickness="0"
@@ -419,12 +540,12 @@
                         FontFamily="Inter"
                         FontWeight="Bold"
                         FontSize="12"
-                        Foreground="#475569"
-                        Margin="10,0,0,0" Click="Button_Click">
+                        Foreground="{DynamicResource ThemeChipText}"
+                        Margin="10,0,0,0">
                                     <Button.Template>
                                         <ControlTemplate TargetType="Button">
-                                            <Border Background="White"
-                                    BorderBrush="#E2E8F0"
+                                            <Border Background="{DynamicResource ThemeButtonBg}"
+                                    BorderBrush="{DynamicResource ThemeButtonBorder}"
                                     BorderThickness="1"
                                     CornerRadius="10">
                                                 <ContentPresenter HorizontalAlignment="Center"
@@ -433,6 +554,22 @@
                                         </ControlTemplate>
                                     </Button.Template>
                                 </Button>
+
+                                <Button Grid.Column="2"
+                                        x:Name="RecentSourceButton"
+                                        Content="▾"
+                                        Width="30"
+                                        Height="36"
+                                        Margin="6,0,0,0"
+                                        FontFamily="Inter"
+                                        FontSize="13"
+                                        FontWeight="Bold"
+                                        Foreground="{DynamicResource ThemeChipText}"
+                                        Background="{DynamicResource ThemeButtonBg}"
+                                        BorderThickness="0"
+                                        Cursor="Hand"
+                                        ToolTip="Recent source folders"
+                                        Click="RecentSource_Click" />
                             </Grid>
                         </Border>
                     </StackPanel>
@@ -442,26 +579,33 @@
                         <TextBlock Text="Destination Folder"
                    FontFamily="Inter"
                    FontWeight="Bold"
-                   Foreground="#FF334155"
+                   Foreground="{DynamicResource ThemeTextTertiary}"
                    Margin="5,0,0,0" />
 
-                        <Border Margin="0,8,0,0"
-                Background="#F8FAFC"
-                BorderBrush="#E2E8F0"
+                        <Border x:Name="DestinationDropBorder"
+                                Margin="0,8,0,0"
+                Background="{DynamicResource ThemeInputBg}"
+                BorderBrush="{DynamicResource ThemeInputBorder}"
                 BorderThickness="1"
                 CornerRadius="14"
-                Padding="14,4,8,4">
+                Padding="14,4,8,4"
+                AllowDrop="True"
+                DragOver="Destination_DragOver"
+                DragLeave="DropZone_DragLeave"
+                Drop="Destination_Drop">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
 
                                 <TextBox Grid.Column="0"
                          Text="{Binding DestinationPath}"
+                         ToolTip="Drag a folder here, or use Browse"
                          FontFamily="Inter"
                          FontSize="14"
-                         Foreground="#1E293B"
+                         Foreground="{DynamicResource ThemeTextPrimary}"
                          IsReadOnly="True"
                          Background="Transparent"
                          BorderThickness="0"
@@ -476,12 +620,12 @@
                         FontFamily="Inter"
                         FontWeight="Bold"
                         FontSize="12"
-                        Foreground="#475569"
+                        Foreground="{DynamicResource ThemeChipText}"
                         Margin="10,0,0,0">
                                     <Button.Template>
                                         <ControlTemplate TargetType="Button">
-                                            <Border Background="White"
-                                    BorderBrush="#E2E8F0"
+                                            <Border Background="{DynamicResource ThemeButtonBg}"
+                                    BorderBrush="{DynamicResource ThemeButtonBorder}"
                                     BorderThickness="1"
                                     CornerRadius="10">
                                                 <ContentPresenter HorizontalAlignment="Center"
@@ -490,6 +634,22 @@
                                         </ControlTemplate>
                                     </Button.Template>
                                 </Button>
+
+                                <Button Grid.Column="2"
+                                        x:Name="RecentDestinationButton"
+                                        Content="▾"
+                                        Width="30"
+                                        Height="36"
+                                        Margin="6,0,0,0"
+                                        FontFamily="Inter"
+                                        FontSize="13"
+                                        FontWeight="Bold"
+                                        Foreground="{DynamicResource ThemeChipText}"
+                                        Background="{DynamicResource ThemeButtonBg}"
+                                        BorderThickness="0"
+                                        Cursor="Hand"
+                                        ToolTip="Recent destination folders"
+                                        Click="RecentDestination_Click" />
                             </Grid>
                         </Border>
                     </StackPanel>
@@ -498,11 +658,11 @@
                 <Grid Grid.Row="4"
                       Margin="0,10,0,0">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <StackPanel Grid.Column="0" Orientation="Horizontal" HorizontalAlignment="Left">
+                    <WrapPanel Grid.Column="0" Orientation="Horizontal" HorizontalAlignment="Left">
                         <Button
                             Command="{Binding PreviewAndOrganizeCommand}"
                             Width="190"
@@ -522,7 +682,7 @@
 
                         <Button
                             Command="{Binding StopOrganizeCommand}"
-                            Width="165"
+                            Width="145"
                             Height="45"
                             Margin="10,0,0,0"
                             Background="#EF4444"
@@ -530,29 +690,39 @@
                             Style="{StaticResource RoundedButton}"
                             Visibility="{Binding IsOrganizing, Converter={StaticResource BooleanToVisibilityConverter}}">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <svgc:SvgViewbox Source="/Assets/SVG/stop.svg" Width="12" Height="12" Margin="0,0,8,0" />
-                                <TextBlock Text="STOP ORGANIZE" 
+                                <svgc:SvgViewbox Source="/Assets/SVG/stop.svg" Width="12" Height="12" Margin="0,0,6,0" />
+                                <TextBlock Text="STOP" 
                                            FontFamily="Inter" 
                                            VerticalAlignment="Center" 
-                                           FontSize="14" 
+                                           FontSize="13" 
                                            FontWeight="Bold" />
                             </StackPanel>
                         </Button>
-                    </StackPanel>
+
+                        <ToggleButton
+                            IsChecked="{Binding IsWatchFolderActive, Mode=TwoWay}"
+                            Width="150"
+                            Height="45"
+                            Margin="10,0,0,0"
+                            Style="{StaticResource WatchFolderToggle}"
+                            Content="{Binding WatchFolderDetail}"
+                            ToolTip="{Binding WatchFolderTooltip}"
+                            VerticalAlignment="Center" />
+                    </WrapPanel>
 
 
                     <Border Grid.Column="1"
-                        Background="#F8FAFC"
-                        BorderBrush="#F1F5F9"
+                        Background="{DynamicResource ThemeInputBg}"
+                        BorderBrush="{DynamicResource ThemeSubtleBorder}"
                         BorderThickness="1"
                         CornerRadius="12"
                         Padding="16,10,14,10"
                         HorizontalAlignment="Right"
-                        VerticalAlignment="Center">
+                        VerticalAlignment="Top">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Text="Offline Mode"
                             FontFamily="Inter"
-                            Foreground="#334155"
+                            Foreground="{DynamicResource ThemeTextTertiary}"
                             FontWeight="Bold"
                             FontSize="12"
                             VerticalAlignment="Center"
@@ -560,7 +730,7 @@
 
                     <ToggleButton IsChecked="{Binding IsOfflineMode, Mode=TwoWay}"
                         Style="{StaticResource CapsuleToggleSwitch}"
-                        Foreground="#64748B"
+                        Foreground="{DynamicResource ThemeTextSecondary}"
                         VerticalAlignment="Center" Checked="ToggleButton_Checked"/>
                         </StackPanel>
                     </Border>
@@ -570,22 +740,165 @@
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
                     <TextBlock Grid.Row="0"
                                Text="{Binding StatusMessage}"
                                FontFamily="Inter"
-                               Foreground="#059669"
+                               Foreground="{Binding StatusColor}"
                                Margin="0,10,0,10"
+                               TextTrimming="CharacterEllipsis"
                                FontWeight="Bold" />
 
-                    <ProgressBar
+                    <ProgressBar Grid.Row="1"
                         Height="20"
                         Style="{StaticResource ModernProgressBar}"
                         Minimum="0"
                         Maximum="100"
                         Value="{Binding Progress}"
                         Visibility="{Binding IsBusy, Converter={StaticResource BooleanToVisibilityConverter}}" />
+
+                    <!-- Live per-file transfer list -->
+                    <Border Grid.Row="2"
+                            Margin="0,8,0,0"
+                            Padding="10,8"
+                            Background="{DynamicResource ThemeInputBg}"
+                            BorderBrush="{DynamicResource ThemeSubtleBorder}"
+                            BorderThickness="1"
+                            CornerRadius="12"
+                            Visibility="{Binding HasTransfers, Converter={StaticResource BooleanToVisibilityConverter}}">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <DockPanel Grid.Row="0" Margin="0,0,0,4">
+                                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
+                                    <TextBlock Text="TRANSFER"
+                                               FontFamily="Inter"
+                                               FontWeight="Bold"
+                                               FontSize="11"
+                                               Foreground="{DynamicResource ThemeTextSecondary}"
+                                               VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding TransfersSummary}"
+                                               FontFamily="Inter"
+                                               FontSize="11"
+                                               Foreground="{DynamicResource ThemeTextSecondary}"
+                                               Margin="8,0,0,0"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <Button Content="UNDO LAST BATCH"
+                                            Command="{Binding UndoLastBatchCommand}"
+                                            Visibility="{Binding IsUndoAvailable, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                            Height="26"
+                                            Padding="10,0"
+                                            Margin="0,0,6,0"
+                                            FontFamily="Inter"
+                                            FontWeight="Bold"
+                                            FontSize="10"
+                                            Background="{DynamicResource ThemeButtonBg}"
+                                            Foreground="{DynamicResource ThemeChipText}"
+                                            Style="{StaticResource RoundedButton}"
+                                            ToolTip="Move the files from the last run back to their original folders" />
+
+                                    <Button Content="RETRY FAILED"
+                                            Command="{Binding RetryFailedCommand}"
+                                            Visibility="{Binding HasFailures, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                            Height="26"
+                                            Padding="10,0"
+                                            Margin="0,0,6,0"
+                                            FontFamily="Inter"
+                                            FontWeight="Bold"
+                                            FontSize="10"
+                                            Background="{DynamicResource ThemeButtonBg}"
+                                            Foreground="{DynamicResource ThemeChipText}"
+                                            Style="{StaticResource RoundedButton}" />
+
+                                    <Button Content="COPY ERRORS"
+                                            Command="{Binding CopyErrorReportCommand}"
+                                            Visibility="{Binding HasFailures, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                            Height="26"
+                                            Padding="10,0"
+                                            FontFamily="Inter"
+                                            FontWeight="Bold"
+                                            FontSize="10"
+                                            Background="{DynamicResource ThemeChipBg}"
+                                            Foreground="{DynamicResource ThemeChipText}"
+                                            Style="{StaticResource RoundedButton}"
+                                            ToolTip="Copy the failed files and their errors to the clipboard" />
+                                </StackPanel>
+                            </DockPanel>
+
+                            <ListBox Grid.Row="1"
+                                     ItemsSource="{Binding TransferFiles}"
+                                     behaviours:ListBoxBehaviors.AutoScrollToBottom="True"
+                                     MaxHeight="110"
+                                     Background="Transparent"
+                                     BorderThickness="0"
+                                     ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                <ListBox.Resources>
+                                    <Style TargetType="ScrollBar"
+                                           BasedOn="{StaticResource ThinScrollBar}" />
+                                    <Style TargetType="ScrollViewer"
+                                           BasedOn="{StaticResource ThinScrollViewer}" />
+                                </ListBox.Resources>
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem">
+                                        <Setter Property="Padding" Value="2" />
+                                        <Setter Property="Background" Value="Transparent" />
+                                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                        <Setter Property="Template">
+                                            <Setter.Value>
+                                                <ControlTemplate TargetType="ListBoxItem">
+                                                    <Border Background="{TemplateBinding Background}"
+                                                            Padding="{TemplateBinding Padding}">
+                                                        <ContentPresenter />
+                                                    </Border>
+                                                </ControlTemplate>
+                                            </Setter.Value>
+                                        </Setter>
+                                    </Style>
+                                </ListBox.ItemContainerStyle>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="14" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+
+                                            <Ellipse Width="7" Height="7"
+                                                     Fill="{Binding StatusColor}"
+                                                     VerticalAlignment="Center" />
+
+                                            <TextBlock Grid.Column="1"
+                                                       Text="{Binding DisplayName}"
+                                                       FontFamily="Inter"
+                                                       FontSize="12"
+                                                       Foreground="{DynamicResource ThemeTextPrimary}"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       ToolTip="{Binding SourcePath}" />
+
+                                            <TextBlock Grid.Column="2"
+                                                       Text="{Binding StatusText}"
+                                                       FontFamily="Inter"
+                                                       FontSize="11"
+                                                       FontWeight="Bold"
+                                                       Foreground="{Binding StatusColor}"
+                                                       Margin="10,0,0,0"
+                                                       ToolTip="{Binding Message}" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Grid>
+                    </Border>
                 </Grid>
 
                 <Grid Grid.Row="6"
@@ -601,12 +914,12 @@
                                    FontFamily="Inter"
                                    FontWeight="Bold"
                                    FontSize="12"
-                                   Foreground="#64748B"
+                                   Foreground="{DynamicResource ThemeTextSecondary}"
                                    DockPanel.Dock="Left"
                                    VerticalAlignment="Center" />
 
                         <TextBlock Text="Clear Logs"
-                                   Foreground="#94A3B8"
+                                   Foreground="{DynamicResource ThemeTextSecondary}"
                                    FontFamily="Inter"
                                    FontWeight="Bold"
                                    FontSize="12"
@@ -622,8 +935,8 @@
                     </DockPanel>
 
                     <Border Grid.Row="1"
-                             Background="#070D1E"
-                             BorderBrush="#1E293B"
+                             Background="{DynamicResource ThemeLogBg}"
+                             BorderBrush="{DynamicResource ThemeLogBorder}"
                              BorderThickness="1"
                              CornerRadius="18"
                              Padding="12">
@@ -636,7 +949,7 @@
                             BorderThickness="0"
                             FontFamily="Consolas"
                             FontSize="14"
-                            Foreground="#CBD5E1"
+                            Foreground="{DynamicResource ThemeLogText}"
                             Padding="0"
                             SelectionMode="Extended"
                             ScrollViewer.VerticalScrollBarVisibility="Auto"
@@ -672,13 +985,13 @@
                                                     <Trigger Property="IsSelected" Value="True">
                                                         <Setter TargetName="Border"
                                     Property="Background"
-                                    Value="#13233D"/>
+                                    Value="{DynamicResource ThemeLogSelection}"/>
                                                     </Trigger>
 
                                                     <Trigger Property="IsMouseOver" Value="True">
                                                         <Setter TargetName="Border"
                                     Property="Background"
-                                    Value="#0F1A30"/>
+                                    Value="{DynamicResource ThemeLogHover}"/>
                                                     </Trigger>
 
                                                 </ControlTemplate.Triggers>
@@ -695,7 +1008,7 @@
 
                                         <!-- Timestamp -->
                                         <Run Text="{Binding Timestamp}"
-                                             Foreground="#6B7280"/>
+                                             Foreground="{DynamicResource ThemeLogTimestamp}"/>
 
                                         <Run Text=" "/>
 
@@ -714,7 +1027,7 @@
 
                                         <!-- Message -->
                                         <Run Text="{Binding Message}"
-                                             Foreground="#D1D5DB"/>
+                                             Foreground="{DynamicResource ThemeLogText}"/>
 
                                     </TextBlock>
                                 </DataTemplate>
@@ -735,30 +1048,58 @@
                 </Grid>
             </Grid>
             <Border Grid.Row="2" 
-                    Background="#F8FAFC" 
-                    BorderBrush="#F1F5F9" 
+                    Background="{DynamicResource ThemeFooterBg}" 
+                    BorderBrush="{DynamicResource ThemeSubtleBorder}" 
                     CornerRadius="0,0,15,15"
                     BorderThickness="0,1,0,0">
 
                 <Grid Margin="20,0">
 
-                    <TextBlock Text="V1.0.0 STABLE"
+                    <TextBlock Text="{Binding AppVersion}"
                                FontFamily="Inter"
                                FontWeight="Bold"
                                FontSize="10"
-                               Foreground="#94A3B8"
+                               Foreground="{DynamicResource ThemeTextSecondary}"
                                VerticalAlignment="Center"
                                HorizontalAlignment="Left" />
 
 
 
-                    <TextBlock Text="© SHOWSTASHER UTILITIES"
-                               FontFamily="Inter"
-                               FontWeight="Bold"
-                               FontSize="10"
-                               Foreground="#94A3B8"
-                               VerticalAlignment="Center"
-                               HorizontalAlignment="Right" />
+                    <StackPanel Orientation="Horizontal"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Center">
+                        <Button Width="24"
+                                Height="24"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                Padding="0"
+                                Cursor="Hand"
+                                Focusable="False"
+                                Click="OptionsButton_Click"
+                                ToolTip="More options">
+                            <Viewbox Width="4" Height="14" Stretch="Uniform">
+                                <Canvas Width="5" Height="17">
+                                    <Ellipse Canvas.Left="0" Canvas.Top="0"
+                                             Width="4.03125" Height="4.03125"
+                                             Fill="{DynamicResource ThemeTextSecondary}" />
+                                    <Ellipse Canvas.Left="0" Canvas.Top="6"
+                                             Width="4.03125" Height="4.03125"
+                                             Fill="{DynamicResource ThemeTextSecondary}" />
+                                    <Ellipse Canvas.Left="0" Canvas.Top="12"
+                                             Width="4.03125" Height="4.03125"
+                                             Fill="{DynamicResource ThemeTextSecondary}" />
+                                </Canvas>
+                            </Viewbox>
+                        </Button>
+
+                        <TextBlock Text="© SHOWSTASHER UTILITIES"
+                                   FontFamily="Inter"
+                                   FontWeight="Bold"
+                                   FontSize="10"
+                                   Foreground="{DynamicResource ThemeTextSecondary}"
+                                   VerticalAlignment="Center"
+                                   Margin="12,0,0,0" />
+                    </StackPanel>
 
                 </Grid>
 

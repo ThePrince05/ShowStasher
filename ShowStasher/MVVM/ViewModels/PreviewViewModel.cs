@@ -54,7 +54,7 @@ namespace ShowStasher.MVVM.ViewModels
             var files = new List<PreviewItem>();
             foreach (var item in items)
             {
-                if (item.IsFile && item.IsChecked)
+                if (item.IsFile && item.IsChecked && !item.IsSidecar)
                     files.Add(item);
                 files.AddRange(GetCheckedFiles(item.Children));
             }

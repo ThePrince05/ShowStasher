@@ -7,6 +7,7 @@ using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Controls;
 using System.Windows;
+using System.Windows.Threading;
 
 namespace ShowStasher.Helpers
 {
@@ -93,14 +94,19 @@ namespace ShowStasher.Helpers
                     {
                         if (args.Action == NotifyCollectionChangedAction.Add)
                         {
-                            // Dispatcher schedules scrolling right after WPF renders the new UI row item
-                            listBox.Dispatcher.BeginInvoke(() =>
+                            // Loaded runs after data binding and layout, unlike the
+                            // default Normal priority. The transfer panel starts
+                            // Collapsed and only becomes visible once its first item
+                            // sets HasTransfers, so a Normal-priority scroll would
+                            // run while the panel is still collapsed and be lost.
+                            listBox.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
                             {
-                                if (listBox.Items.Count > 0)
-                                {
-                                    var lastItem = listBox.Items[listBox.Items.Count - 1];
-                                    listBox.ScrollIntoView(lastItem);
-                                }
+                                if (listBox.Items.Count == 0)
+                                    return;
+
+                                listBox.UpdateLayout();
+                                var lastItem = listBox.Items[listBox.Items.Count - 1];
+                                listBox.ScrollIntoView(lastItem);
                             });
                         }
                     }
