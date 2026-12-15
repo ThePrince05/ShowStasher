@@ -13,6 +13,30 @@ using Application = System.Windows.Application;
 
 namespace ShowStasher.Viewer.MVVM.ViewModels
 {
+    /// <summary>Card item for the "Trending — not in your library" rail (raw TMDb candidate).</summary>
+    public partial class TrendingCandidateItem : ObservableObject
+    {
+        public TmdbCandidate Candidate { get; }
+        [ObservableProperty] private ImageSource? _posterImage;
+
+        public TrendingCandidateItem(TmdbCandidate candidate) => Candidate = candidate;
+
+        public string DisplayTitle => Candidate.DisplayTitle;
+        public string TypeBadge => Candidate.MediaType == "tv" ? "TV" : "MOVIE";
+        public string RatingText => Candidate.VoteAverage > 0 ? $"★ {(int)Math.Round(Candidate.VoteAverage * 10)}%" : string.Empty;
+        public bool HasRating => Candidate.VoteAverage > 0;
+        public string MetaLine
+        {
+            get
+            {
+                var parts = new System.Collections.Generic.List<string>();
+                if (Candidate.Year.HasValue) parts.Add(Candidate.Year.Value.ToString());
+                parts.Add(Candidate.MediaType == "tv" ? "TV Series" : "Movie");
+                return string.Join("  •  ", parts);
+            }
+        }
+    }
+
     public partial class HomeViewModel : ObservableObject
     {
         private readonly MainViewModel _owner;
@@ -23,6 +47,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         [ObservableProperty] private string _heroSynopsis = string.Empty;
 
         public ObservableCollection<LibraryTitle> Trending { get; } = new();
+        public ObservableCollection<TrendingCandidateItem> TrendingNotOwned { get; } = new();
         public ObservableCollection<LibraryTitle> ForYou { get; } = new();
         public ObservableCollection<LibraryTitle> RecentlyAdded { get; } = new();
         public ObservableCollection<LibraryTitle> ContinueWatching { get; } = new();
@@ -31,6 +56,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
 
         public bool HasHero => Hero != null;
         public bool HasTrending => Trending.Count > 0;
+        public bool HasTrendingNotOwned => TrendingNotOwned.Count > 0;
         public bool HasForYou => ForYou.Count > 0;
         public bool HasRecentlyAdded => RecentlyAdded.Count > 0;
         public bool HasContinueWatching => ContinueWatching.Count > 0;
@@ -41,6 +67,12 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
 
         [RelayCommand]
         private void OpenTitle(LibraryTitle? title) => _owner.OpenTitle(title);
+
+        [RelayCommand]
+        private void OpenNotOwned(TrendingCandidateItem? item)
+        {
+            if (item != null) _owner.OpenCandidate(item.Candidate);
+        }
 
         [RelayCommand]
         private void OpenHero() => _owner.OpenTitle(Hero);
@@ -71,14 +103,17 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                 var library = _owner.LibrarySnapshot();
                 if (library.Count == 0) return;
 
-                var trendingTask = _owner.Recommendations.GetTrendingOwnedAsync(library);
+                var splitTask = _owner.Recommendations.GetTrendingSplitAsync(library);
                 var forYouTask = _owner.Recommendations.GetRecommendedForYouAsync(library);
-                var trending = await trendingTask;
+                var (trending, trendingNotOwned) = await splitTask;
                 var forYou = await forYouTask;
 
                 await Application.Current.Dispatcher.InvokeAsync(() =>
                 {
                     Replace(Trending, trending);
+                    TrendingNotOwned.Clear();
+                    foreach (var c in trendingNotOwned.Take(24))
+                        TrendingNotOwned.Add(new TrendingCandidateItem(c));
                     Replace(ForYou, forYou);
                     Replace(RecentlyAdded, library.OrderByDescending(t => t.AddedDate).Take(18).ToList());
                     Replace(TopMovies, library.Where(t => t.Type == "Movie" && t.Rating.HasValue)
@@ -89,6 +124,8 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                 });
 
                 _owner.RequestPosters(Trending.Concat(ForYou).Concat(TopMovies).Concat(TopSeries).Concat(RecentlyAdded));
+                foreach (var item in TrendingNotOwned.ToList())
+                    _ = LoadCandidatePosterAsync(item);
 
                 // Continue watching (playback history -> folders still on disk)
                 var folders = await _owner.Db.GetContinueWatchingFoldersAsync();
@@ -145,6 +182,13 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
             finally { _refreshing = false; }
         }
 
+        private async Task LoadCandidatePosterAsync(TrendingCandidateItem item)
+        {
+            var image = await _owner.Posters.GetCandidatePosterImageAsync(item.Candidate);
+            if (image != null)
+                await Application.Current.Dispatcher.InvokeAsync(() => item.PosterImage = image);
+        }
+
         private async Task LoadHeroBackdropAsync(LibraryTitle hero)
         {
             var image = await _owner.Posters.GetBackdropImageAsync(hero, 1280);
@@ -164,6 +208,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         private void NotifyRowVisibility()
         {
             OnPropertyChanged(nameof(HasTrending));
+            OnPropertyChanged(nameof(HasTrendingNotOwned));
             OnPropertyChanged(nameof(HasForYou));
             OnPropertyChanged(nameof(HasRecentlyAdded));
             OnPropertyChanged(nameof(HasTopMovies));

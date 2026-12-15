@@ -27,6 +27,14 @@ namespace ShowStasher.Viewer.Models
         public string LookupKey { get; set; } = string.Empty;
 
         public int FileCount { get; set; }
+
+        /// <summary>
+        /// False only for ephemeral titles created from a TMDb candidate that is NOT
+        /// in the scanned library (Home → "Trending — not in your library"). Such
+        /// titles have metadata/trailer/cast but no file to play.
+        /// </summary>
+        public bool IsOnDisk { get; set; } = true;
+
         public List<int> SeasonsOnDisk { get; set; } = new();
         public DateTime AddedDate { get; set; }
 

@@ -74,6 +74,15 @@ namespace ShowStasher.Viewer.Services
             return ok == null ? PlaceholderImage : LoadBitmap(ok, decodeWidth);
         }
 
+        /// <summary>Poster for a bare TMDb candidate (trending-not-owned rail). Shares the file naming with library posters.</summary>
+        public async Task<ImageSource?> GetCandidatePosterImageAsync(TmdbCandidate candidate, int decodeWidth = 200)
+        {
+            if (candidate == null || string.IsNullOrWhiteSpace(candidate.PosterUrl)) return PlaceholderImage;
+            string local = Path.Combine(ImagesFolder, $"poster_{candidate.MediaType}_{candidate.Id}.jpg");
+            string? ok = await EnsureDownloadedAsync(candidate.PosterUrl, local);
+            return ok == null ? PlaceholderImage : LoadBitmap(ok, decodeWidth);
+        }
+
         public async Task<ImageSource?> GetBackdropImageAsync(LibraryTitle title, int decodeWidth = 780)
         {
             if (title == null || string.IsNullOrWhiteSpace(title.BackdropUrl)) return null;

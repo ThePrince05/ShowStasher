@@ -360,6 +360,15 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
             _ = Detail.LoadAsync(title);
         }
 
+        /// <summary>Opens a TMDb candidate that is not in the library (metadata-only detail: trailer/cast, no playback).</summary>
+        public void OpenCandidate(TmdbCandidate? candidate)
+        {
+            if (candidate == null) return;
+            SelectedNav = string.Empty;
+            CurrentView = Detail;
+            _ = Detail.LoadCandidateAsync(candidate);
+        }
+
         [RelayCommand]
         private void GoHome()
         {

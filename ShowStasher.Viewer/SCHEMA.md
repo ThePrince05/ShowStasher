@@ -71,12 +71,14 @@ ShowStasher.Viewer/
                                 (by TmdbId first, else normalised title + type/year).
     PlaybackService.cs          NEW: Process.Start(UseShellExecute) = default player;
                                 records playback history
-  Themes/NetflixDark.xaml       fixed dark palette (#141414 bg, #E50914 red, white text)
+  Themes/NetflixDark.xaml       ShowStasher dark palette (see §6) + card/rail templates,
+                                TitleBarButton chrome styles, thin-scroll styles
+  Assets/Images/top-image.png   copied from organiser for the header icon
   MVVM/ViewModels/
     MainViewModel.cs            shell: navigation (Home/Movies/TV), search, scan+enrich
                                 orchestration, status/progress, settings persistence
-    HomeViewModel.cs            hero + rows (Trending / Recommended / Recently added /
-                                Continue watching / Top rated)
+    HomeViewModel.cs            hero + rows (Trending owned / Trending not-owned /
+                                Recommended / Recently added / Continue watching / Top rated)
     BrowseViewModel.cs          filter (type/genre/search/sort) + paging (96/page)
     DetailViewModel.cs          selected title: backdrop, synopsis, cast, trailer key,
                                 seasons/episodes, "More like this" (owned only), Play
@@ -152,13 +154,26 @@ placeholder (`Assets/Images/placeholder.png`) until then.
    to `MetadataMatches` (same table the organiser trusts) and the full detail to
    `DetailCache`. **Never prompt per title** — ambiguous titles stay unmatched with a
    placeholder and can be fixed manually from the detail page (Match picker).
-4. **Recommendations invariant**: `RecommendationService` intersects every TMDb trending /
-   similar / recommendations result with the on-disk index (TmdbId → normalised title →
-   title+year). Non-owned titles are dropped, never shown. Rows may be short; that's correct.
+4. **Recommendations invariant**: `RecommendationService` intersects every TMDb similar /
+   recommendations result with the on-disk index (TmdbId → normalised title → title+year,
+   type-strict) — "Recommended for you" and "More like this" only ever contain owned
+   titles. Trending is the one exception: `GetTrendingSplitAsync` splits a single
+   trending fetch into the owned rail **and** a separate "Trending — not in your
+   library" discovery rail (`FilterNotOwned`). Not-owned cards (dimmed, "NOT ON DISK"
+   badge) open an ephemeral `LibraryTitle` with `IsOnDisk=false`: full detail fetch
+   (backdrop/poster/synopsis/genres/cast/trailer) works, but Play / Open folder /
+   Episodes are hidden and an amber "NOT IN YOUR LIBRARY" banner is shown.
 
 ## 6. UI notes
 
-- Fixed dark Netflix theme; no light mode in Viewer (organiser keeps its own themes).
+- **Loyal to the organiser's dark mode**: `Themes/NetflixDark.xaml` carries the exact
+  palette values from `ShowStasher/Themes/DarkTheme.xaml` (`#0F172A` window, `#111827`
+  header/cards, `#334155` borders, `#3B82F6` accent, `#172033` inputs, Inter type,
+  10px-radius buttons / 12–14px surfaces, thin 8px scrollbars copied from the
+  organiser's `MainWindow`). The streaming layout (hero, rails, poster cards) is kept;
+  only the skin is ShowStasher's. MainWindow uses the organiser's custom chrome:
+  borderless window, 50px header with `top-image.png` icon + min/max/close
+  `TitleBarButton`s, 35px footer. No light mode in Viewer (organiser keeps its own).
 - Browse grid is **paged** (96 cards/page, "Load more") — the library is ~2,400 titles;
   a virtualised WrapPanel over all of them decodes too many posters at once.
 - Poster `BitmapImage` uses `DecodePixelWidth=200`, `CacheOption=OnLoad`, loaded from the
@@ -186,10 +201,14 @@ placeholder (`Assets/Images/placeholder.png`) until then.
 - [x] Viewer project scaffold, schema, scanner, DB, TMDb client, recommendations (§5 rule).
 - [x] Home / Browse / Detail / Settings / Match-picker UI, WebView2 trailer, playback.
 - [x] `ShowStasher.Viewer.Tests` (xUnit): TitleNormalizer, LibraryScanner temp-tree scan,
-      RecommendationService owned-only filter (incl. movie-vs-series type strictness),
-      SA rating conversion. Full suite: 87 tests pass (59 organiser + 28 viewer).
+      RecommendationService owned-only filter (incl. movie-vs-series type strictness) and
+      not-owned filter, SA rating conversion. Full suite: 89 tests pass (59 + 30).
 - [x] Smoke-tested against the real `E:` library: scan found 1,178 movies + 335 series,
       hero/rails render, TMDb auto-matching persists to `MetadataMatches`/`DetailCache`.
+- [x] Re-skinned to the organiser's dark theme (§6) and added Home's "Trending — not in
+      your library" rail (`GetTrendingSplitAsync`); verified live: of 40 trending titles,
+      4 owned / 35 not-owned, and a not-owned card opens a metadata-only detail page
+      (e.g. *Avengers: Doomsday* — banner shown, Play/Open-folder/episodes hidden).
 - [ ] First-run enrichment of ~1,500 titles is gradual by design (progress in status bar);
       posters appear as each title is matched/downloaded. Leave the app open a few
       minutes on first run to warm the cache, or just use it — it resumes every launch.

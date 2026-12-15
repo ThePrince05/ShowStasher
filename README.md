@@ -24,13 +24,17 @@ library — by default `E:\Movies` and `E:\TV Series` on the drive labelled **�
 (configurable in Settings). It reuses ShowStasher's filename parser, TMDb HTTP/throttle
 code and the shared `%APPDATA%\ShowStasher\Database.db` cache (including your TMDb key).
 
-- Netflix-style dark UI: hero banner, poster rails (Trending, Recommended, Top rated,
-  Recently added, Continue watching) and a filterable Movies / TV Series card grid
+- Netflix-style streaming cards in ShowStasher's own dark-mode design: hero banner,
+  poster rails (Trending, Recommended, Top rated, Recently added, Continue watching)
+  and a filterable Movies / TV Series card grid
 - Detail page per title: backdrop, synopsis, genres, rating, cast, embedded YouTube
   trailer (WebView2), season/episode list with TMDb episode titles, “More like this”
 - Play opens the file in your default player (e.g. VLC); the Viewer never moves files
-- **Trending & recommendations are filtered to titles actually on disk** — TMDb
-  suggestions are intersected with your scanned library before anything is shown
+- **Recommendations check the drive first** — “Recommended for you” / “More like this”
+  are intersected with your scanned library, so only owned titles are suggested.
+  Trending is split into an owned rail plus a separate **“Trending — not in your
+  library”** rail whose cards open a trailer/details page (no playback) for titles
+  you don't own yet
 - First run matches artwork/metadata from TMDb in the background (progress in the
   status bar); unmatched titles can be fixed manually via “Find match…”
 

@@ -119,10 +119,38 @@ namespace ShowStasher.Viewer.Services
         /// <summary>Trending this week, but only the trending titles the user actually owns.</summary>
         public async Task<List<LibraryTitle>> GetTrendingOwnedAsync(IReadOnlyList<LibraryTitle> library, CancellationToken ct = default)
         {
+            var (owned, _) = await GetTrendingSplitAsync(library, ct);
+            return owned;
+        }
+
+        /// <summary>
+        /// Splits one trending fetch into (owned library titles, not-owned TMDb
+        /// candidates). The not-owned half feeds Home's "Trending — not in your
+        /// library" discovery rail; it is never mixed into owned recommendations.
+        /// </summary>
+        public async Task<(List<LibraryTitle> Owned, List<TmdbCandidate> NotOwned)> GetTrendingSplitAsync(
+            IReadOnlyList<LibraryTitle> library, CancellationToken ct = default)
+        {
             var trending = await _tmdb.GetTrendingAsync("week", pages: 2, ct);
             var owned = FilterOwned(trending, library);
-            _log($"Trending: {owned.Count} of {trending.Count} trending titles are in your library.", "INFO");
-            return owned;
+            var notOwned = FilterNotOwned(trending, library);
+            _log($"Trending: {owned.Count} owned, {notOwned.Count} not in library (of {trending.Count}).", "INFO");
+            return (owned, notOwned);
+        }
+
+        /// <summary>Candidates that do NOT resolve to any folder in the library, order-preserving, de-duplicated.</summary>
+        public static List<TmdbCandidate> FilterNotOwned(IEnumerable<TmdbCandidate> candidates, IReadOnlyList<LibraryTitle> library)
+        {
+            var index = LibraryIndex.Build(library);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var results = new List<TmdbCandidate>();
+            foreach (var c in candidates)
+            {
+                if (c == null || c.Id <= 0) continue;
+                if (Resolve(c, index) != null) continue;
+                if (seen.Add($"{c.MediaType}:{c.Id}")) results.Add(c);
+            }
+            return results;
         }
 
         /// <summary>

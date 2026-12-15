@@ -2,26 +2,151 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:conv="clr-namespace:ShowStasher.Viewer.Converters">
 
-    <!-- Netflix palette -->
-    <SolidColorBrush x:Key="NdBg" Color="#141414" />
-    <SolidColorBrush x:Key="NdPanel" Color="#1F1F1F" />
-    <SolidColorBrush x:Key="NdCard" Color="#232323" />
-    <SolidColorBrush x:Key="NdBorder" Color="#333333" />
-    <SolidColorBrush x:Key="NdText" Color="#FFFFFF" />
-    <SolidColorBrush x:Key="NdDim" Color="#B3B3B3" />
-    <SolidColorBrush x:Key="NdMuted" Color="#808080" />
-    <SolidColorBrush x:Key="NdRed" Color="#E50914" />
+    <!--
+      ShowStasher dark-mode palette, kept loyal to ShowStasher/Themes/DarkTheme.xaml
+      (values copied 1:1) while the layout stays a streaming card browser:
+        ThemeWindowBg   #0F172A   ThemeHeaderBg  #111827   ThemeFooterBg  #0B1220
+        ThemeBorder     #334155   ThemeHeaderBorder #1E293B
+        ThemeTextPrimary #E2E8F0 ThemeTextSecondary #94A3B8 ThemeTextTertiary #CBD5E1
+        ThemeInputBg    #172033   ThemeInputBorder #334155
+        ThemeCardBg     #111827   ThemeButtonBg  #1E293B   ThemeButtonBorder #334155
+        ThemeChipBg     #1E293B   ThemeChipText  #CBD5E1
+        ThemeAccent     #3B82F6   ThemeSuccess   #34D399   ThemeDangerBg #451A1A
+        ThemeProgressTrack #1E293B ThemeScrollThumb #475569
+      Resource keys keep the Nd* names used across the Views; values now follow the
+      organiser. See /SCHEMA.md §6.
+    -->
+    <SolidColorBrush x:Key="NdBg" Color="#0F172A" />
+    <SolidColorBrush x:Key="NdPanel" Color="#111827" />
+    <SolidColorBrush x:Key="NdFooter" Color="#0B1220" />
+    <SolidColorBrush x:Key="NdCard" Color="#111827" />
+    <SolidColorBrush x:Key="NdBorder" Color="#334155" />
+    <SolidColorBrush x:Key="NdSubtle" Color="#1E293B" />
+    <SolidColorBrush x:Key="NdInputBg" Color="#172033" />
+    <SolidColorBrush x:Key="NdInputBorder" Color="#334155" />
+    <SolidColorBrush x:Key="NdText" Color="#E2E8F0" />
+    <SolidColorBrush x:Key="NdDim" Color="#94A3B8" />
+    <SolidColorBrush x:Key="NdTertiary" Color="#CBD5E1" />
+    <SolidColorBrush x:Key="NdMuted" Color="#64748B" />
+    <SolidColorBrush x:Key="NdAccent" Color="#3B82F6" />
+    <SolidColorBrush x:Key="NdAccentHover" Color="#2563EB" />
+    <SolidColorBrush x:Key="NdSuccess" Color="#34D399" />
+    <SolidColorBrush x:Key="NdDanger" Color="#EF4444" />
+    <SolidColorBrush x:Key="NdAmber" Color="#FBBF24" />
+    <SolidColorBrush x:Key="NdChipBg" Color="#1E293B" />
+    <SolidColorBrush x:Key="NdScrollThumb" Color="#475569" />
+    <SolidColorBrush x:Key="NdProgressTrack" Color="#1E293B" />
     <SolidColorBrush x:Key="NdShadow" Color="#000000" />
 
     <conv:BoolToVisibilityConverter x:Key="BoolToVisibility" />
     <conv:InverseBoolToVisibilityConverter x:Key="InverseBoolToVisibility" />
     <conv:StringNotEmptyToVisibilityConverter x:Key="StringNotEmptyToVisibility" />
 
-    <!-- Top navigation button -->
+    <!-- ===== Window chrome (from organiser App.xaml TitleBarButton) ===== -->
+    <PathGeometry x:Key="IconMinimizeGeometry" Figures="M232,512 L792,512" />
+    <PathGeometry x:Key="IconMaximizeGeometry" Figures="M332,232 H692 A100,100 0 0 1 792,332 V692 A100,100 0 0 1 692,792 H332 A100,100 0 0 1 332,232 Z" />
+    <PathGeometry x:Key="IconCloseGeometry" Figures="M280,280 L744,744 M744,280 L280,744" />
+
+    <Style x:Key="TitleBarIconViewbox" TargetType="Viewbox">
+        <Setter Property="Width" Value="14" />
+        <Setter Property="Height" Value="14" />
+        <Setter Property="Stretch" Value="Uniform" />
+    </Style>
+
+    <Style x:Key="TitleBarIconPath" TargetType="Path">
+        <Setter Property="Stroke" Value="{StaticResource NdTertiary}" />
+        <Setter Property="StrokeThickness" Value="60" />
+        <Setter Property="StrokeStartLineCap" Value="Round" />
+        <Setter Property="StrokeEndLineCap" Value="Round" />
+        <Setter Property="StrokeLineJoin" Value="Round" />
+    </Style>
+
+    <Style x:Key="TitleBarButton" TargetType="Button">
+        <Setter Property="Width" Value="34" />
+        <Setter Property="Height" Value="30" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Chrome" Background="{TemplateBinding Background}" CornerRadius="6" SnapsToDevicePixels="True">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Chrome" Property="Background" Value="#334155" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Chrome" Property="Background" Value="#475569" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- ===== Thin scrollbars (from organiser MainWindow ThinScrollBar/ThinScrollViewer) ===== -->
+    <Style x:Key="ThinScrollBar" TargetType="ScrollBar">
+        <Setter Property="Width" Value="8" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ScrollBar">
+                    <Grid Background="Transparent">
+                        <Track x:Name="PART_Track" IsDirectionReversed="True">
+                            <Track.DecreaseRepeatButton>
+                                <RepeatButton Command="ScrollBar.PageUpCommand" Background="Transparent" BorderThickness="0" IsTabStop="False" />
+                            </Track.DecreaseRepeatButton>
+                            <Track.Thumb>
+                                <Thumb>
+                                    <Thumb.Template>
+                                        <ControlTemplate TargetType="Thumb">
+                                            <Border Margin="2" CornerRadius="3" Background="{StaticResource NdScrollThumb}" />
+                                        </ControlTemplate>
+                                    </Thumb.Template>
+                                </Thumb>
+                            </Track.Thumb>
+                            <Track.IncreaseRepeatButton>
+                                <RepeatButton Command="ScrollBar.PageDownCommand" Background="Transparent" BorderThickness="0" IsTabStop="False" />
+                            </Track.IncreaseRepeatButton>
+                        </Track>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="ThinScrollViewer" TargetType="ScrollViewer">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ScrollViewer">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="8" />
+                        </Grid.ColumnDefinitions>
+                        <ScrollContentPresenter Grid.Column="0" CanContentScroll="{TemplateBinding CanContentScroll}" />
+                        <ScrollBar x:Name="PART_VerticalScrollBar" Grid.Column="1" Orientation="Vertical" Width="8"
+                                   Style="{StaticResource ThinScrollBar}"
+                                   Visibility="{TemplateBinding ComputedVerticalScrollBarVisibility}"
+                                   Maximum="{TemplateBinding ScrollableHeight}"
+                                   ViewportSize="{TemplateBinding ViewportHeight}"
+                                   Value="{Binding VerticalOffset, RelativeSource={RelativeSource TemplatedParent}, Mode=OneWay}" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- ===== Navigation (streaming feel, organiser type/colours) ===== -->
     <Style x:Key="NavButton" TargetType="Button">
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="Foreground" Value="{StaticResource NdDim}" />
-        <Setter Property="FontSize" Value="14" />
+        <Setter Property="FontFamily" Value="Inter" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="FontWeight" Value="Bold" />
         <Setter Property="Padding" Value="10,4" />
         <Setter Property="Cursor" Value="Hand" />
         <Setter Property="Template">
@@ -32,7 +157,7 @@
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter Property="Foreground" Value="White" />
+                            <Setter Property="Foreground" Value="{StaticResource NdText}" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -41,31 +166,31 @@
     </Style>
 
     <Style x:Key="NavButtonActive" TargetType="Button" BasedOn="{StaticResource NavButton}">
-        <Setter Property="Foreground" Value="White" />
-        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{StaticResource NdText}" />
     </Style>
 
-    <!-- Primary red (Netflix) button -->
+    <!-- Primary action: organiser RoundedButton + ThemeAccent -->
     <Style x:Key="PrimaryButton" TargetType="Button">
-        <Setter Property="Background" Value="{StaticResource NdRed}" />
+        <Setter Property="Background" Value="{StaticResource NdAccent}" />
         <Setter Property="Foreground" Value="White" />
-        <Setter Property="FontSize" Value="15" />
-        <Setter Property="FontWeight" Value="SemiBold" />
-        <Setter Property="Padding" Value="22,8" />
+        <Setter Property="FontFamily" Value="Inter" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="FontWeight" Value="Bold" />
+        <Setter Property="Padding" Value="22,9" />
         <Setter Property="Cursor" Value="Hand" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Border x:Name="Chrome" Background="{TemplateBinding Background}" CornerRadius="4"
-                            Padding="{TemplateBinding Padding}">
+                    <Border x:Name="Chrome" Background="{TemplateBinding Background}" CornerRadius="10"
+                            BorderThickness="0" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Chrome" Property="Background" Value="#F6121D" />
+                            <Setter TargetName="Chrome" Property="Background" Value="{StaticResource NdAccentHover}" />
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="Chrome" Property="Background" Value="#B00710" />
+                            <Setter TargetName="Chrome" Property="Background" Value="#1D4ED8" />
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="Chrome" Property="Opacity" Value="0.45" />
@@ -76,22 +201,31 @@
         </Setter>
     </Style>
 
+    <!-- Secondary action: organiser ThemeButtonBg/Border chip button -->
     <Style x:Key="GhostButton" TargetType="Button">
-        <Setter Property="Background" Value="#4D4D4D" />
-        <Setter Property="Foreground" Value="White" />
-        <Setter Property="FontSize" Value="14" />
+        <Setter Property="Background" Value="{StaticResource NdChipBg}" />
+        <Setter Property="BorderBrush" Value="{StaticResource NdBorder}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Foreground" Value="{StaticResource NdTertiary}" />
+        <Setter Property="FontFamily" Value="Inter" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontWeight" Value="Bold" />
         <Setter Property="Padding" Value="16,8" />
         <Setter Property="Cursor" Value="Hand" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Border x:Name="Chrome" Background="{TemplateBinding Background}" CornerRadius="4"
-                            Padding="{TemplateBinding Padding}">
+                    <Border x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="10"
+                            Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Chrome" Property="Background" Value="#666666" />
+                            <Setter TargetName="Chrome" Property="Background" Value="#334155" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Chrome" Property="Background" Value="#475569" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -99,51 +233,114 @@
         </Setter>
     </Style>
 
+    <!-- Section heading: organiser panel labels are Inter Bold ThemeTextTertiary -->
     <Style x:Key="SectionTitle" TargetType="TextBlock">
-        <Setter Property="Foreground" Value="White" />
-        <Setter Property="FontSize" Value="19" />
-        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{StaticResource NdText}" />
+        <Setter Property="FontFamily" Value="Inter" />
+        <Setter Property="FontSize" Value="18" />
+        <Setter Property="FontWeight" Value="Bold" />
     </Style>
 
     <Style x:Key="DimText" TargetType="TextBlock">
         <Setter Property="Foreground" Value="{StaticResource NdDim}" />
+        <Setter Property="FontFamily" Value="Inter" />
+    </Style>
+
+    <Style x:Key="FieldLabel" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{StaticResource NdTertiary}" />
+        <Setter Property="FontFamily" Value="Inter" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontWeight" Value="Bold" />
     </Style>
 
     <!-- Poster card. DataContext is a LibraryTitle; the open command is found on the
-         ancestor UserControl's ViewModel (Home/Browse/Detail all expose OpenTitleCommand). -->
+         ancestor UserControl's ViewModel (Home/Browse/Detail all expose OpenTitleCommand).
+         Streaming card feel, organiser surfaces: CardBg + ThemeBorder, radius 10, accent hover. -->
     <DataTemplate x:Key="PosterCardTemplate">
-        <Button Background="Transparent" BorderThickness="0" Padding="0" Margin="4"
-                Cursor="Hand"
+        <Button Background="Transparent" BorderThickness="0" Padding="0" Margin="4" Cursor="Hand"
                 Command="{Binding DataContext.OpenTitleCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                 CommandParameter="{Binding}">
             <Button.Template>
                 <ControlTemplate TargetType="Button">
-                    <ContentPresenter />
+                    <Border x:Name="HoverChrome" BorderBrush="Transparent" BorderThickness="1" CornerRadius="12" Padding="1">
+                        <ContentPresenter />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="HoverChrome" Property="BorderBrush" Value="{StaticResource NdAccent}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Button.Template>
             <StackPanel Width="150">
                 <Grid>
-                    <Border Width="150" Height="225" CornerRadius="6" Background="{StaticResource NdCard}" ClipToBounds="True">
+                    <Border Width="150" Height="225" CornerRadius="10" Background="{StaticResource NdCard}"
+                            BorderBrush="{StaticResource NdBorder}" BorderThickness="1" ClipToBounds="True">
                         <Image Source="{Binding PosterImage}" Stretch="UniformToFill" />
                     </Border>
-                    <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6" CornerRadius="3"
-                            Background="#CC000000" Padding="5,2">
-                        <TextBlock Text="{Binding TypeBadge}" Foreground="White" FontSize="9" FontWeight="Bold" />
+                    <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10" CornerRadius="10"
+                            Background="#CC111827" Padding="7,2">
+                        <TextBlock Text="{Binding TypeBadge}" Foreground="{StaticResource NdTertiary}" FontFamily="Inter" FontSize="9" FontWeight="Bold" />
                     </Border>
-                    <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="6" CornerRadius="3"
-                            Background="#CC000000" Padding="5,2"
+                    <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="10" CornerRadius="10"
+                            Background="#CC111827" Padding="7,2"
                             Visibility="{Binding HasRating, Converter={StaticResource BoolToVisibility}}">
-                        <TextBlock Text="{Binding RatingText}" Foreground="#FFD43B" FontSize="10" FontWeight="SemiBold" />
+                        <TextBlock Text="{Binding RatingText}" Foreground="{StaticResource NdSuccess}" FontFamily="Inter" FontSize="10" FontWeight="Bold" />
                     </Border>
-                    <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="6" CornerRadius="3"
-                            Background="#CC000000" Padding="5,2"
+                    <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="10" CornerRadius="10"
+                            Background="#CC111827" Padding="7,2"
                             Visibility="{Binding IsMatched, Converter={StaticResource InverseBoolToVisibility}}">
-                        <TextBlock Text="no artwork match" Foreground="#B3B3B3" FontSize="9" />
+                        <TextBlock Text="no artwork match" Foreground="{StaticResource NdDim}" FontFamily="Inter" FontSize="9" />
                     </Border>
                 </Grid>
-                <TextBlock Text="{Binding DisplayTitle}" Foreground="White" FontSize="13" FontWeight="SemiBold"
+                <TextBlock Text="{Binding DisplayTitle}" Foreground="{StaticResource NdText}" FontFamily="Inter" FontSize="13" FontWeight="Bold"
                            Margin="2,6,2,0" TextTrimming="CharacterEllipsis" MaxHeight="34" />
-                <TextBlock Text="{Binding MetaLine}" Foreground="{StaticResource NdMuted}" FontSize="11" Margin="2,1,2,0"
+                <TextBlock Text="{Binding MetaLine}" Foreground="{StaticResource NdMuted}" FontFamily="Inter" FontSize="11" Margin="2,1,2,0"
+                           TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+        </Button>
+    </DataTemplate>
+
+    <!-- Trending-not-owned card. DataContext is a TrendingCandidateItem. -->
+    <DataTemplate x:Key="TrendingCandidateCardTemplate">
+        <Button Background="Transparent" BorderThickness="0" Padding="0" Margin="4" Cursor="Hand"
+                Command="{Binding DataContext.OpenNotOwnedCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                CommandParameter="{Binding}">
+            <Button.Template>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="HoverChrome" BorderBrush="Transparent" BorderThickness="1" CornerRadius="12" Padding="1">
+                        <ContentPresenter />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="HoverChrome" Property="BorderBrush" Value="{StaticResource NdAccent}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Button.Template>
+            <StackPanel Width="150">
+                <Grid>
+                    <Border Width="150" Height="225" CornerRadius="10" Background="{StaticResource NdCard}"
+                            BorderBrush="{StaticResource NdBorder}" BorderThickness="1" ClipToBounds="True" Opacity="0.82">
+                        <Image Source="{Binding PosterImage}" Stretch="UniformToFill" />
+                    </Border>
+                    <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10" CornerRadius="10"
+                            Background="#CC111827" Padding="7,2">
+                        <TextBlock Text="{Binding TypeBadge}" Foreground="{StaticResource NdTertiary}" FontFamily="Inter" FontSize="9" FontWeight="Bold" />
+                    </Border>
+                    <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="10" CornerRadius="10"
+                            Background="#CC451A1A" Padding="7,2">
+                        <TextBlock Text="NOT ON DISK" Foreground="{StaticResource NdAmber}" FontFamily="Inter" FontSize="9" FontWeight="Bold" />
+                    </Border>
+                    <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="10" CornerRadius="10"
+                            Background="#CC111827" Padding="7,2"
+                            Visibility="{Binding HasRating, Converter={StaticResource BoolToVisibility}}">
+                        <TextBlock Text="{Binding RatingText}" Foreground="{StaticResource NdSuccess}" FontFamily="Inter" FontSize="10" FontWeight="Bold" />
+                    </Border>
+                </Grid>
+                <TextBlock Text="{Binding DisplayTitle}" Foreground="{StaticResource NdText}" FontFamily="Inter" FontSize="13" FontWeight="Bold"
+                           Margin="2,6,2,0" TextTrimming="CharacterEllipsis" MaxHeight="34" />
+                <TextBlock Text="{Binding MetaLine}" Foreground="{StaticResource NdMuted}" FontFamily="Inter" FontSize="11" Margin="2,1,2,0"
                            TextTrimming="CharacterEllipsis" />
             </StackPanel>
         </Button>

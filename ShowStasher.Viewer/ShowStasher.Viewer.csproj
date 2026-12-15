@@ -22,6 +22,7 @@
 
   <ItemGroup>
     <Resource Include="Assets\Images\placeholder.png" />
+    <Resource Include="Assets\Images\top-image.png" />
   </ItemGroup>
 
 </Project>

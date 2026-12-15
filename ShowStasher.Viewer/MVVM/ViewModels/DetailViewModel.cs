@@ -40,6 +40,8 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         [ObservableProperty] private int? _selectedSeason;
         [ObservableProperty] private bool _isSeries;
         [ObservableProperty] private bool _isMatched;
+        [ObservableProperty] private bool _showEpisodes;
+        [ObservableProperty] private string _diskPathText = string.Empty;
 
         public ObservableCollection<EpisodeFile> Episodes { get; } = new();
         public ObservableCollection<int> Seasons { get; } = new();
@@ -71,6 +73,11 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         private async Task PlayMainAsync()
         {
             if (Title == null) return;
+            if (!Title.IsOnDisk)
+            {
+                _owner.StatusText = $"'{Title.DisplayTitle}' is not in your library — it's on the trending-not-owned rail. Trailer and details only.";
+                return;
+            }
             var file = _allEpisodes.FirstOrDefault(e =>
                 !SelectedSeason.HasValue || e.Season == SelectedSeason)
                 ?? _allEpisodes.FirstOrDefault();
@@ -87,7 +94,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         [RelayCommand]
         private async Task PlayEpisodeAsync(EpisodeFile? episode)
         {
-            if (Title == null || episode == null) return;
+            if (Title == null || episode == null || !Title.IsOnDisk) return;
             if (PlaybackService.PlayFile(episode.FilePath, (m, l) => _owner.StatusText = m))
                 await _owner.Db.RecordPlaybackAsync(Title.FolderPath, episode.FilePath);
         }
@@ -95,7 +102,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         [RelayCommand]
         private void OpenFolder()
         {
-            if (Title != null)
+            if (Title != null && Title.IsOnDisk)
                 PlaybackService.OpenFolder(Title.FolderPath, (m, l) => _owner.StatusText = m);
         }
 
@@ -138,6 +145,35 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
             _ = ApplySeasonAsync(value.Value);
         }
 
+        /// <summary>
+        /// Opens a TMDb candidate that is not in the library as an ephemeral,
+        /// metadata-only title (FolderPath empty, IsOnDisk=false). Detail fetch,
+        /// cast, trailer and owned "More like this" all work; playback is hidden.
+        /// </summary>
+        public Task LoadCandidateAsync(TmdbCandidate candidate)
+        {
+            var title = new LibraryTitle
+            {
+                FolderPath = string.Empty,
+                RootPath = string.Empty,
+                Type = candidate.MediaType == "tv" ? "Series" : "Movie",
+                FolderTitle = candidate.Title,
+                ParsedTitle = candidate.Title,
+                Title = candidate.Title,
+                ParsedYear = candidate.Year,
+                Year = candidate.Year,
+                LookupKey = ShowStasher.Viewer.Helpers.TitleNormalizer.Normalize(candidate.Title),
+                TmdbId = candidate.Id,
+                IsMatched = true,
+                IsOnDisk = false,
+                Synopsis = candidate.Overview,
+                PosterUrl = candidate.PosterUrl,
+                Rating = candidate.VoteAverage > 0 ? (int)Math.Round(candidate.VoteAverage * 10) : null,
+            };
+            title.RefreshComputed();
+            return LoadAsync(title);
+        }
+
         public async Task LoadAsync(LibraryTitle title, bool force = false)
         {
             _loadCts?.Cancel();
@@ -146,6 +182,10 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
 
             Title = title;
             IsSeries = title.Type == "Series";
+            ShowEpisodes = title.Type == "Series" && title.IsOnDisk;
+            DiskPathText = title.IsOnDisk && !string.IsNullOrWhiteSpace(title.FolderPath)
+                ? $"On disk: {title.FolderPath}"
+                : string.Empty;
             IsMatched = title.IsMatched || title.TmdbId.HasValue;
             TrailerVisible = false;
             TrailerUri = null;

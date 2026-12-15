@@ -90,6 +90,32 @@ namespace ShowStasher.Viewer.Tests
         }
 
         [Fact]
+        public void FilterNotOwned_KeepsOnlyCandidatesWithNoLibraryMatch()
+        {
+            var candidates = new[]
+            {
+                new TmdbCandidate { Id = 27205, MediaType = "movie", Title = "Inception", Year = 2010 },
+                new TmdbCandidate { Id = 999999, MediaType = "movie", Title = "Some Film I Do Not Own", Year = 2024 },
+                new TmdbCandidate { Id = 999999, MediaType = "movie", Title = "Some Film I Do Not Own", Year = 2024 },
+                new TmdbCandidate { Id = 438631, MediaType = "movie", Title = "Dune", Year = 2021 },
+            };
+            var notOwned = RecommendationService.FilterNotOwned(candidates, Library());
+            Assert.Single(notOwned);
+            Assert.Equal("Some Film I Do Not Own", notOwned[0].Title);
+        }
+
+        [Fact]
+        public void FilterNotOwned_TypeMismatchCountsAsNotOwned()
+        {
+            var candidates = new[]
+            {
+                new TmdbCandidate { Id = 555, MediaType = "movie", Title = "Breaking Bad", Year = 2008 },
+            };
+            var notOwned = RecommendationService.FilterNotOwned(candidates, Library());
+            Assert.Single(notOwned);
+        }
+
+        [Fact]
         public void FilterOwned_DoesNotMatchMovieCandidateToSeriesFolder()
         {
             var candidates = new[]

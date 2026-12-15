@@ -3,8 +3,10 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="clr-namespace:ShowStasher.Viewer.MVVM.ViewModels"
         xmlns:views="clr-namespace:ShowStasher.Viewer.MVVM.Views"
-        Title="ShowStasher Viewer" Width="1420" Height="880"
-        WindowStartupLocation="CenterScreen" Background="#141414">
+        Title="ShowStasher Viewer" Width="1420" Height="880" MinWidth="900" MinHeight="600"
+        WindowStartupLocation="CenterScreen"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent" ResizeMode="CanResize"
+        FontFamily="Inter">
 
     <Window.Resources>
         <DataTemplate DataType="{x:Type vm:HomeViewModel}">
@@ -18,75 +20,110 @@
         </DataTemplate>
     </Window.Resources>
 
-    <Grid>
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-        </Grid.RowDefinitions>
+    <!-- Root surface mirrors the organiser: ThemeWindowBg, radius 12, ThemeBorder.
+         Header is 50px ThemeHeaderBg; footer is 35px ThemeFooterBg. -->
+    <Border x:Name="RootBorder" Background="{StaticResource NdBg}" CornerRadius="12"
+            BorderBrush="{StaticResource NdBorder}" BorderThickness="1" ClipToBounds="True">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="50" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="35" />
+            </Grid.RowDefinitions>
 
-        <!-- Top bar -->
-        <Border Grid.Row="0" Background="#141414" BorderBrush="#2A2A2A" BorderThickness="0,0,0,1">
-            <Grid Margin="20,8,20,8">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
+            <!-- Header -->
+            <Border Grid.Row="0" Background="{StaticResource NdPanel}" BorderBrush="{StaticResource NdSubtle}"
+                    BorderThickness="0,0,0,1" CornerRadius="12,12,0,0" MouseDown="TitleBar_MouseDown">
+                <Grid Margin="14,0,10,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
 
-                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="SHOW" Foreground="White" FontSize="22" FontWeight="Bold" />
-                    <TextBlock Text="STASHER" Foreground="#E50914" FontSize="22" FontWeight="Bold" />
-                    <TextBlock Text="  VIEWER" Foreground="#808080" FontSize="12" VerticalAlignment="Center" Margin="2,4,0,0" />
-                </StackPanel>
-
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="28,0,0,0">
-                    <StackPanel>
-                        <Button Style="{StaticResource NavButton}" Content="Home" Command="{Binding GoHomeCommand}" />
-                        <Border Height="2" Background="#E50914" Visibility="{Binding IsHomeActive, Converter={StaticResource BoolToVisibility}}" />
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Image Source="/Assets/Images/top-image.png" Width="30" Height="30" Margin="0,0,8,0" />
+                        <TextBlock Text="ShowStasher" FontSize="18" FontFamily="Inter" FontWeight="ExtraBold"
+                                   VerticalAlignment="Center" Foreground="{StaticResource NdText}" />
+                        <TextBlock Text="VIEWER" Foreground="{StaticResource NdMuted}" FontFamily="Inter" FontWeight="Bold"
+                                   FontSize="10" VerticalAlignment="Center" Margin="6,4,0,0" />
                     </StackPanel>
-                    <StackPanel Margin="6,0,0,0">
-                        <Button Style="{StaticResource NavButton}" Content="Movies" Command="{Binding GoMoviesCommand}" />
-                        <Border Height="2" Background="#E50914" Visibility="{Binding IsMoviesActive, Converter={StaticResource BoolToVisibility}}" />
+
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="28,0,0,0">
+                        <StackPanel>
+                            <Button Style="{StaticResource NavButton}" Content="Home" Command="{Binding GoHomeCommand}" />
+                            <Border Height="2" Background="{StaticResource NdAccent}" Visibility="{Binding IsHomeActive, Converter={StaticResource BoolToVisibility}}" />
+                        </StackPanel>
+                        <StackPanel Margin="6,0,0,0">
+                            <Button Style="{StaticResource NavButton}" Content="Movies" Command="{Binding GoMoviesCommand}" />
+                            <Border Height="2" Background="{StaticResource NdAccent}" Visibility="{Binding IsMoviesActive, Converter={StaticResource BoolToVisibility}}" />
+                        </StackPanel>
+                        <StackPanel Margin="6,0,0,0">
+                            <Button Style="{StaticResource NavButton}" Content="TV Series" Command="{Binding GoTvCommand}" />
+                            <Border Height="2" Background="{StaticResource NdAccent}" Visibility="{Binding IsTvActive, Converter={StaticResource BoolToVisibility}}" />
+                        </StackPanel>
                     </StackPanel>
-                    <StackPanel Margin="6,0,0,0">
-                        <Button Style="{StaticResource NavButton}" Content="TV Series" Command="{Binding GoTvCommand}" />
-                        <Border Height="2" Background="#E50914" Visibility="{Binding IsTvActive, Converter={StaticResource BoolToVisibility}}" />
+
+                    <!-- Search in an organiser-style input surface (ThemeInputBg/Border, radius 14) -->
+                    <Border Grid.Column="3" VerticalAlignment="Center" Background="{StaticResource NdInputBg}"
+                            BorderBrush="{StaticResource NdInputBorder}" BorderThickness="1" CornerRadius="14"
+                            Margin="0,0,10,0" Padding="10,3,6,3">
+                        <TextBox Width="250" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                                 Background="Transparent" Foreground="{StaticResource NdText}" FontFamily="Inter" FontSize="13"
+                                 BorderThickness="0" VerticalContentAlignment="Center"
+                                 ToolTip="Search your library" />
+                    </Border>
+
+                    <Button Grid.Column="4" Style="{StaticResource GhostButton}" Content="SETTINGS"
+                            Command="{Binding OpenSettingsCommand}" VerticalAlignment="Center" />
+
+                    <StackPanel Grid.Column="5" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                        <Button Style="{StaticResource TitleBarButton}" Click="Minimize_Click" ToolTip="Minimize">
+                            <Viewbox Style="{StaticResource TitleBarIconViewbox}">
+                                <Path Data="{StaticResource IconMinimizeGeometry}" Style="{StaticResource TitleBarIconPath}" />
+                            </Viewbox>
+                        </Button>
+                        <Button x:Name="MaximizeButton" Style="{StaticResource TitleBarButton}" Click="MaximizeRestore_Click" ToolTip="Maximize">
+                            <Viewbox Style="{StaticResource TitleBarIconViewbox}">
+                                <Path Data="{StaticResource IconMaximizeGeometry}" Style="{StaticResource TitleBarIconPath}" />
+                            </Viewbox>
+                        </Button>
+                        <Button Style="{StaticResource TitleBarButton}" Click="Close_Click" ToolTip="Close">
+                            <Viewbox Style="{StaticResource TitleBarIconViewbox}">
+                                <Path Data="{StaticResource IconCloseGeometry}" Style="{StaticResource TitleBarIconPath}" />
+                            </Viewbox>
+                        </Button>
                     </StackPanel>
-                </StackPanel>
+                </Grid>
+            </Border>
 
-                <Border Grid.Column="3" VerticalAlignment="Center" BorderBrush="#4D4D4D" BorderThickness="1"
-                        Background="#1F1F1F" CornerRadius="4" Margin="0,0,10,0">
-                    <TextBox Width="250" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
-                             Background="Transparent" Foreground="White" BorderThickness="0"
-                             Padding="8,6" FontSize="13" ToolTip="Search your library" />
-                </Border>
+            <ContentControl Grid.Row="1" Content="{Binding CurrentView}" />
 
-                <Button Grid.Column="4" Style="{StaticResource GhostButton}" Content="⚙ Settings"
-                        Command="{Binding OpenSettingsCommand}" VerticalAlignment="Center" />
-            </Grid>
-        </Border>
-
-        <ContentControl Grid.Row="1" Content="{Binding CurrentView}" />
-
-        <!-- Status bar -->
-        <Border Grid.Row="2" Background="#181818" BorderBrush="#2A2A2A" BorderThickness="0,1,0,0">
-            <Grid Margin="20,5,20,5">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="260" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Text="{Binding StatusText}" Foreground="#B3B3B3" FontSize="12"
-                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                <ProgressBar Grid.Column="1" Height="6" Minimum="0" Maximum="100" Value="{Binding ProgressValue}"
-                             Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisibility}}"
-                             VerticalAlignment="Center" Margin="10,0" />
-                <TextBlock Grid.Column="2" Text="{Binding LibrarySummary}" Foreground="#808080" FontSize="12"
-                           VerticalAlignment="Center" />
-            </Grid>
-        </Border>
-    </Grid>
+            <!-- Footer (organiser: ThemeFooterBg, 35px, version left / © right) -->
+            <Border Grid.Row="2" Background="{StaticResource NdFooter}" BorderBrush="{StaticResource NdSubtle}"
+                    CornerRadius="0,0,12,12" BorderThickness="0,1,0,0">
+                <Grid Margin="20,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="240" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="{Binding StatusText}" FontFamily="Inter" FontSize="11" FontWeight="Bold"
+                               Foreground="{StaticResource NdDim}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    <ProgressBar Grid.Column="1" Height="12" Minimum="0" Maximum="100" Value="{Binding ProgressValue}"
+                                 Foreground="{StaticResource NdAccent}" Background="{StaticResource NdProgressTrack}"
+                                 VerticalAlignment="Center" Margin="14,0"
+                                 Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisibility}}" />
+                    <TextBlock Grid.Column="2" Text="{Binding LibrarySummary}" FontFamily="Inter" FontSize="10" FontWeight="Bold"
+                               Foreground="{StaticResource NdDim}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="3" Text="© SHOWSTASHER UTILITIES" FontFamily="Inter" FontWeight="Bold" FontSize="10"
+                               Foreground="{StaticResource NdDim}" VerticalAlignment="Center" Margin="16,0,0,0" />
+                </Grid>
+            </Border>
+        </Grid>
+    </Border>
 </Window>
