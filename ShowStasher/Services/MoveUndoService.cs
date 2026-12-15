@@ -51,10 +51,10 @@ namespace ShowStasher.Services
             string sourceVideo = Path.Combine(item.SourcePath, item.OriginalFileName);
 
             if (!File.Exists(destinationVideo))
-                return new UndoResult(false, $"The organized file no longer exists:\n{destinationVideo}");
+                return new UndoResult(false, $"Organized file not found: {destinationVideo}");
 
             if (File.Exists(sourceVideo))
-                return new UndoResult(false, $"A file with the original name already exists:\n{sourceVideo}");
+                return new UndoResult(false, $"A file with the original name already exists: {sourceVideo}");
 
             int restored = 0;
 
@@ -92,7 +92,7 @@ namespace ShowStasher.Services
             }
             catch (Exception ex)
             {
-                return new UndoResult(false, $"Undo failed: {ex.Message}", restored);
+                return new UndoResult(false, ex.Message, restored);
             }
         }
 

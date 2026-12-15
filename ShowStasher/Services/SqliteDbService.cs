@@ -5,7 +5,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using static ShowStasher.MVVM.ViewModels.MainViewModel;
@@ -94,13 +93,10 @@ namespace ShowStasher.Services
         {
             try
             {
-                _log($"[DB] Enter GetCachedMetadataAsync: lookupKey='{lookupKey}', type='{type}', year={year}, season={season}, episode={episode}", AppLogLevel.Info);
                 string normalizedLookupKey = NormalizeTitleKey(lookupKey);
                 type = type.Trim().ToLowerInvariant();
-                _log($"[DB] Normalized lookupKey='{normalizedLookupKey}', type='{type}'", AppLogLevel.Debug);
                 using var connection = new SqliteConnection(ConnectionString);
                 await connection.OpenAsync();
-                _log("[DB] Connection opened for GetCachedMetadataAsync", AppLogLevel.Debug);
 
                 var selectCmd = connection.CreateCommand();
                 selectCmd.CommandText =
@@ -124,7 +120,6 @@ namespace ShowStasher.Services
 
                 if (await reader.ReadAsync())
                 {
-                    _log($"Cache hit for LookupKey='{normalizedLookupKey}', Type='{type}', Season={seasonValue}, Episode={episodeValue}", AppLogLevel.Success);
 
                     return new MediaMetadata
                     {
@@ -143,13 +138,11 @@ namespace ShowStasher.Services
                     };
                 }
 
-                _log($"Cache miss for LookupKey='{normalizedLookupKey}', Type='{type}', Season={seasonValue}, Episode={episodeValue}", AppLogLevel.Debug);
-                _log("[DB] Connection closed for GetCachedMetadataAsync", AppLogLevel.Debug);
                 return null;
             }
             catch (Exception ex)
             {
-                _log($"[DB][ERROR] Exception in GetCachedMetadataAsync: {ex.Message}\n{ex}", AppLogLevel.Error);
+                _log($"Database error reading cached metadata for '{lookupKey}': {ex.Message}", AppLogLevel.Error);
                 return null;
             }
         }
@@ -161,10 +154,8 @@ namespace ShowStasher.Services
         {
             try
             {
-                _log($"[DB] Enter SaveMetadataAsync: lookupKey='{lookupKey}', metadata.Title='{metadata.Title}', metadata.Type='{metadata.Type}'", AppLogLevel.Info);
                 using var connection = new SqliteConnection(ConnectionString);
                 await connection.OpenAsync();
-                _log("[DB] Connection opened for SaveMetadataAsync", AppLogLevel.Debug);
 
                 int seasonValue = metadata.Season ?? SentinelValue;
                 int episodeValue = metadata.Episode ?? SentinelValue;
@@ -191,21 +182,11 @@ namespace ShowStasher.Services
                 insertCmd.Parameters.AddWithValue("$episode", episodeValue);
                 insertCmd.Parameters.AddWithValue("$episodeTitle", metadata.EpisodeTitle ?? (object)DBNull.Value);
 
-                // Log SQL command and parameters for debugging
-                var paramDump = new StringBuilder();
-                foreach (SqliteParameter p in insertCmd.Parameters)
-                {
-                    paramDump.AppendLine($"  {p.ParameterName}: '{p.Value}'");
-                }
-                _log($"[SQL DEBUG] Command: {insertCmd.CommandText}\nParameters:\n{paramDump}", AppLogLevel.Debug);
-
-                int affected = await insertCmd.ExecuteNonQueryAsync();
-                _log($"[DB] Connection closed for SaveMetadataAsync", AppLogLevel.Debug);
-                _log($"Saved metadata for LookupKey='{lookupKey}', Title='{metadata.Title}', Type='{metadata.Type}', Season={seasonValue}, Episode={episodeValue} (Rows affected: {affected})", AppLogLevel.Success);
+                await insertCmd.ExecuteNonQueryAsync();
             }
             catch (Exception ex)
             {
-                _log($"[DB][ERROR] Exception in SaveMetadataAsync: {ex.Message}\n{ex}", AppLogLevel.Error);
+                _log($"Database error saving metadata for '{metadata.Title}': {ex.Message}", AppLogLevel.Error);
             }
         }
 
@@ -213,10 +194,8 @@ namespace ShowStasher.Services
         {
             try
             {
-                _log($"[DB] Enter SaveMoveHistoryAsync: OriginalFileName='{history.OriginalFileName}', NewFileName='{history.NewFileName}'", AppLogLevel.Info);
                 using var connection = new SqliteConnection(ConnectionString);
                 await connection.OpenAsync();
-                _log("[DB] Connection opened for SaveMoveHistoryAsync", AppLogLevel.Debug);
 
                 string sql = @"
     INSERT INTO History 
@@ -245,11 +224,10 @@ namespace ShowStasher.Services
                         history.Id = Convert.ToInt32(insertedId);
                 }
 
-                _log("[DB] Connection closed for SaveMoveHistoryAsync", AppLogLevel.Debug);
             }
             catch (Exception ex)
             {
-                _log($"[DB][ERROR] Exception in SaveMoveHistoryAsync: {ex.Message}\n{ex}", AppLogLevel.Error);
+                _log($"Database error saving move history for '{history.NewFileName}': {ex.Message}", AppLogLevel.Error);
             }
         }
 
@@ -270,7 +248,7 @@ namespace ShowStasher.Services
             }
             catch (Exception ex)
             {
-                _log($"[DB][ERROR] Exception in DeleteMoveHistoryRecordAsync: {ex.Message}", AppLogLevel.Error);
+                _log($"Database error deleting history record {id}: {ex.Message}", AppLogLevel.Error);
             }
         }
 
@@ -278,22 +256,19 @@ namespace ShowStasher.Services
         {
             if (item == null) return Task.CompletedTask;
 
-            _log($"[DB] Enter DeleteMoveHistoryAsync: id={item.Id}", AppLogLevel.Info);
             return Task.Run(() =>
             {
                 try
                 {
                     using var connection = new SqliteConnection(ConnectionString);
                     connection.Open();
-                    _log("[DB] Connection opened for DeleteMoveHistoryAsync", AppLogLevel.Debug);
 
                     using var transaction = connection.BeginTransaction();
 
                     // 1. Delete the specific tracking entry from History
                     using var command = new SqliteCommand("DELETE FROM History WHERE Id = @id", connection, transaction);
                     command.Parameters.AddWithValue("@id", item.Id);
-                    int historyRows = command.ExecuteNonQuery();
-                    _log($"[DB] Deleted from History table. Rows affected: {historyRows} for Id={item.Id}", AppLogLevel.Info);
+                    command.ExecuteNonQuery();
 
                     // 2. Cascade delete ALL records sharing this lookup key and type from the cache
                     if (!string.IsNullOrEmpty(item.LookupKey) && !string.IsNullOrEmpty(item.Type))
@@ -311,30 +286,26 @@ namespace ShowStasher.Services
                         cacheCmd.Parameters.AddWithValue("@lookupKey", normalizedLookupKey);
                         cacheCmd.Parameters.AddWithValue("@type", normalizedType);
 
-                        int cacheRows = cacheCmd.ExecuteNonQuery();
-                        _log($"[DB] Cascaded group delete complete. Cleared {cacheRows} items from cache matching LookupKey='{normalizedLookupKey}' ({normalizedType})", AppLogLevel.Info);
+                        cacheCmd.ExecuteNonQuery();
                     }
 
                     transaction.Commit();
-                    _log("[DB] Connection closed and transaction committed for DeleteMoveHistoryAsync", AppLogLevel.Debug);
                 }
                 catch (Exception ex)
                 {
-                    _log($"[DB][ERROR] Exception in DeleteMoveHistoryAsync: {ex.Message}\n{ex}", AppLogLevel.Error);
+                    _log($"Database error deleting history: {ex.Message}", AppLogLevel.Error);
                 }
             });
         }
 
         public Task ClearAllHistoryAsync()
         {
-            _log("[DB] Enter ClearAllHistoryAsync", AppLogLevel.Info);
             return Task.Run(() =>
             {
                 try
                 {
                     using var connection = new SqliteConnection(ConnectionString);
                     connection.Open();
-                    _log("[DB] Connection opened for ClearAllHistoryAsync", AppLogLevel.Debug);
 
                     using var transaction = connection.BeginTransaction();
 
@@ -345,24 +316,21 @@ namespace ShowStasher.Services
                     cacheCommand.ExecuteNonQuery();
 
                     transaction.Commit();
-                    _log("[DB] Connection closed for ClearAllHistoryAsync (History & Cache tables cleared)", AppLogLevel.Debug);
                 }
                 catch (Exception ex)
                 {
-                    _log($"[DB][ERROR] Exception in ClearAllHistoryAsync: {ex.Message}\n{ex}", AppLogLevel.Error);
+                    _log($"Database error clearing history: {ex.Message}", AppLogLevel.Error);
                 }
             });
         }
 
         public async Task<List<MoveHistory>> GetAllMoveHistoryAsync()
         {
-            _log("[DB] Enter GetAllMoveHistoryAsync", AppLogLevel.Info);
             var list = new List<MoveHistory>();
             try
             {
                 using var connection = new SqliteConnection(ConnectionString);
                 await connection.OpenAsync();
-                _log("[DB] Connection opened for GetAllMoveHistoryAsync", AppLogLevel.Debug);
 
                 var sql = "SELECT * FROM History ORDER BY MovedAt DESC";
                 using var command = new SqliteCommand(sql, connection);
@@ -400,13 +368,11 @@ namespace ShowStasher.Services
                     });
                 }
 
-                _log($"[DB] Loaded {list.Count} move history records.", AppLogLevel.Info);
-                _log("[DB] Connection closed for GetAllMoveHistoryAsync", AppLogLevel.Debug);
                 return list;
             }
             catch (Exception ex)
             {
-                _log($"[DB][ERROR] Exception in GetAllMoveHistoryAsync: {ex.Message}\n{ex}", AppLogLevel.Error);
+                _log($"Database error loading move history: {ex.Message}", AppLogLevel.Error);
                 return list;
             }
         }
@@ -449,7 +415,7 @@ namespace ShowStasher.Services
             }
             catch (Exception ex)
             {
-                _log($"[DB][ERROR] Exception in GetMetadataMatchAsync: {ex.Message}", AppLogLevel.Error);
+                _log($"Database error loading saved match: {ex.Message}", AppLogLevel.Error);
                 return null;
             }
         }
@@ -481,11 +447,10 @@ namespace ShowStasher.Services
                 command.Parameters.AddWithValue("@updated", DateTime.UtcNow.ToString("o"));
 
                 await command.ExecuteNonQueryAsync();
-                _log($"[DB] Saved metadata match for '{match.LookupKey}' ({type}) → id {match.ProviderId}", AppLogLevel.Info);
             }
             catch (Exception ex)
             {
-                _log($"[DB][ERROR] Exception in SaveMetadataMatchAsync: {ex.Message}", AppLogLevel.Error);
+                _log($"Database error saving match for '{match.LookupKey}': {ex.Message}", AppLogLevel.Error);
             }
         }
 
@@ -520,7 +485,7 @@ namespace ShowStasher.Services
             }
             catch (Exception ex)
             {
-                _log($"[DB][ERROR] Exception in GetAllMetadataMatchesAsync: {ex.Message}", AppLogLevel.Error);
+                _log($"Database error loading saved matches: {ex.Message}", AppLogLevel.Error);
             }
 
             return list;
@@ -543,7 +508,7 @@ namespace ShowStasher.Services
             }
             catch (Exception ex)
             {
-                _log($"[DB][ERROR] Exception in DeleteMetadataMatchAsync: {ex.Message}", AppLogLevel.Error);
+                _log($"Database error deleting saved match: {ex.Message}", AppLogLevel.Error);
             }
         }
 
@@ -559,7 +524,7 @@ namespace ShowStasher.Services
             }
             catch (Exception ex)
             {
-                _log($"[DB][ERROR] Exception in ClearMetadataMatchesAsync: {ex.Message}", AppLogLevel.Error);
+                _log($"Database error clearing saved matches: {ex.Message}", AppLogLevel.Error);
             }
         }
 
@@ -573,22 +538,19 @@ namespace ShowStasher.Services
         {
             try
             {
-                _log($"[DB] Enter GetSettingAsync: key='{key}'", AppLogLevel.Info);
                 using var connection = new SqliteConnection(ConnectionString);
                 await connection.OpenAsync();
-                _log("[DB] Connection opened for GetSettingAsync", AppLogLevel.Debug);
 
                 var command = connection.CreateCommand();
                 command.CommandText = "SELECT Value FROM Settings WHERE Key = @key";
                 command.Parameters.AddWithValue("@key", key);
 
                 var result = await command.ExecuteScalarAsync();
-                _log("[DB] Connection closed for GetSettingAsync", AppLogLevel.Debug);
                 return result?.ToString();
             }
             catch (Exception ex)
             {
-                _log($"[DB][ERROR] Exception in GetSettingAsync: {ex.Message}\n{ex}", AppLogLevel.Error);
+                _log($"Database error reading setting '{key}': {ex.Message}", AppLogLevel.Error);
                 return null;
             }
         }
@@ -597,10 +559,8 @@ namespace ShowStasher.Services
         {
             try
             {
-                _log($"[DB] Enter SaveOrUpdateSettingAsync: key='{key}', value='{value}'", AppLogLevel.Info);
                 using var connection = new SqliteConnection(ConnectionString);
                 await connection.OpenAsync();
-                _log("[DB] Connection opened for SaveOrUpdateSettingAsync", AppLogLevel.Debug);
 
                 var command = connection.CreateCommand();
                     command.CommandText = @"
@@ -613,11 +573,10 @@ namespace ShowStasher.Services
                 command.Parameters.AddWithValue("@value", value);
 
                 await command.ExecuteNonQueryAsync();
-                _log("[DB] Connection closed for SaveOrUpdateSettingAsync", AppLogLevel.Debug);
             }
             catch (Exception ex)
             {
-                _log($"[DB][ERROR] Exception in SaveOrUpdateSettingAsync: {ex.Message}\n{ex}", AppLogLevel.Error);
+                _log($"Database error saving setting '{key}': {ex.Message}", AppLogLevel.Error);
             }
         }
 

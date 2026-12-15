@@ -39,15 +39,13 @@ namespace ShowStasher.Services
             var cached = await _dbService.GetCachedMetadataAsync(title, "Series", season, episode).ConfigureAwait(false);
             if (cached != null)
             {
-                _log($"Cache hit for anime '{title}', episode {episode ?? 0}.", AppLogLevel.Success);
                 return cached;
             }
 
-            _log($"Searching anime '{title}' via Jikan...", AppLogLevel.Info);
             var anime = await SearchAnimeByTitleAsync(title).ConfigureAwait(false);
             if (anime == null)
             {
-                _log($"No anime match found for '{title}'.", AppLogLevel.Warning);
+                _log($"No Jikan match for '{title}'", AppLogLevel.Warning);
                 return null;
             }
 
@@ -66,10 +64,8 @@ namespace ShowStasher.Services
             if (season.HasValue && season.Value > 1)
             {
                 fetchMalId = await GetSeasonMalIdAsync(animeId, season.Value).ConfigureAwait(false);
-                _log($"Resolved Season {season.Value} MAL ID: {fetchMalId}.", AppLogLevel.Info);
             }
 
-            _log($"Fetching episodes for Anime ID {fetchMalId}...", AppLogLevel.Info);
 
             var episodes = await FetchAllEpisodesAsync(fetchMalId, 50).ConfigureAwait(false); // Limit to 50 episodes
             MediaMetadata? requestedEpisodeMetadata = null;
@@ -96,7 +92,6 @@ namespace ShowStasher.Services
                 string normalizedKey = NormalizeTitleKey(title);
                 await _dbService.SaveMetadataAsync(normalizedKey, metadata).ConfigureAwait(false);
 
-                _log($"Cached episode {metadata.Episode}: {metadata.EpisodeTitle}.", AppLogLevel.Success);
 
                 if (episode.HasValue && ep.EpisodeId == episode.Value)
                     requestedEpisodeMetadata = metadata;
@@ -104,11 +99,9 @@ namespace ShowStasher.Services
 
             if (requestedEpisodeMetadata != null)
             {
-                _log($"Found and cached episode {episode.Value} for '{displayTitle}'.", AppLogLevel.Success);
                 return requestedEpisodeMetadata;
             }
 
-            _log($"Requested episode not found or not specified. Returning base metadata.", AppLogLevel.Info);
 
             var genericMetadata = new MediaMetadata
             {
@@ -124,7 +117,6 @@ namespace ShowStasher.Services
             };
 
             await _dbService.SaveMetadataAsync(normalizedTitle, genericMetadata).ConfigureAwait(false);
-            _log($"Saved base metadata for anime '{displayTitle}'.", AppLogLevel.Success);
             return genericMetadata;
         }
 
@@ -146,7 +138,6 @@ namespace ShowStasher.Services
 
                 if (animeList == null || animeList.Count == 0)
                 {
-                    _log($"No results found for \"{title}\".", AppLogLevel.Warning);
                     return null;
                 }
 
@@ -156,12 +147,11 @@ namespace ShowStasher.Services
                         string.Equals(a.TitleEnglish, title, StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(a.TitleJapanese, title, StringComparison.OrdinalIgnoreCase)) ?? animeList.First();
 
-                _log($"Found anime '{bestMatch.Title}' (ID: {bestMatch.MalId}).", AppLogLevel.Success);
                 return bestMatch;
             }
             catch (Exception ex)
             {
-                _log($"SearchAnimeByTitleAsync error: {ex.Message}", AppLogLevel.Error);
+                _log($"Jikan search failed for '{title}': {ex.Message}", AppLogLevel.Warning);
                 return null;
             }
         }
@@ -193,7 +183,7 @@ namespace ShowStasher.Services
             }
             catch (Exception ex)
             {
-                _log?.Invoke($"GetDisplayTitleAsync failed for anime '{title}': {ex.Message}", AppLogLevel.Warning);
+                _log?.Invoke($"Could not resolve display title for '{title}': {ex.Message}", AppLogLevel.Warning);
             }
 
             // Fallback to input title if nothing else
@@ -218,7 +208,6 @@ namespace ShowStasher.Services
                     if (response?.Data != null)
                     {
                         allEpisodes.AddRange(response.Data);
-                        _log($"Fetched page {currentPage} with {response.Data.Count} episodes.", AppLogLevel.Info);
                     }
 
                     hasNextPage = response?.Pagination?.HasNextPage ?? false;
@@ -226,7 +215,7 @@ namespace ShowStasher.Services
                 }
                 catch (Exception ex)
                 {
-                    _log($"Error fetching episodes page {currentPage}: {ex.Message}", AppLogLevel.Error);
+                    _log($"Episode list fetch failed (page {currentPage}): {ex.Message}", AppLogLevel.Error);
                     break;
                 }
 
@@ -240,7 +229,6 @@ namespace ShowStasher.Services
             }
             while (hasNextPage);
 
-            _log($"Total episodes fetched: {allEpisodes.Count}.", AppLogLevel.Success);
             return allEpisodes.Take(maxEpisodes).ToList();
         }
 

@@ -104,7 +104,7 @@ namespace ShowStasher.Services
                 catch (HttpRequestException ex) when (attempt < _maxRetries)
                 {
                     TimeSpan retryDelay = GetBackoff(attempt);
-                    _log($"Request failed ({ex.Message}); retrying in {retryDelay.TotalMilliseconds:0} ms.", AppLogLevel.Warning);
+                    _log($"Request failed ({ex.Message}) — retrying in {retryDelay.TotalMilliseconds:0} ms.", AppLogLevel.Warning);
                     await _delay(retryDelay, cancellationToken).ConfigureAwait(false);
                     continue;
                 }
@@ -118,7 +118,7 @@ namespace ShowStasher.Services
                 if (wait < TimeSpan.Zero)
                     wait = TimeSpan.Zero;
 
-                _log($"Server returned {(int)response.StatusCode} ({response.ReasonPhrase}); retrying in {wait.TotalMilliseconds:0} ms.", AppLogLevel.Warning);
+                _log($"Server returned {(int)response.StatusCode} — retrying in {wait.TotalMilliseconds:0} ms.", AppLogLevel.Warning);
                 response.Dispose();
                 await _delay(wait, cancellationToken).ConfigureAwait(false);
             }

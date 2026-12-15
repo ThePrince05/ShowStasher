@@ -239,7 +239,7 @@ namespace ShowStasher.MVVM.ViewModels
             }
 
             SourcePath = path;
-            Log("Selected source folder: " + SourcePath);
+            Log("Source folder: " + SourcePath);
             await _dbService.SaveOrUpdateSettingAsync("LastSourcePath", SourcePath);
             await RememberRecentFolderAsync(RecentSourceFolders, RecentSourceKey, SourcePath);
         }
@@ -253,7 +253,7 @@ namespace ShowStasher.MVVM.ViewModels
             }
 
             DestinationPath = path;
-            Log("Selected destination folder: " + DestinationPath);
+            Log("Destination folder: " + DestinationPath);
             await _dbService.SaveOrUpdateSettingAsync("LastDestinationPath", DestinationPath);
             await RememberRecentFolderAsync(RecentDestinationFolders, RecentDestinationKey, DestinationPath);
         }
@@ -493,7 +493,7 @@ namespace ShowStasher.MVVM.ViewModels
             }
             catch (Exception ex)
             {
-                Log($"Failed to save setting '{key}': {ex.Message}", AppLogLevel.Error);
+                Log($"Could not save setting '{key}': {ex.Message}", AppLogLevel.Error);
             }
         }
 
@@ -721,7 +721,7 @@ namespace ShowStasher.MVVM.ViewModels
             if (string.IsNullOrEmpty(SourcePath) || string.IsNullOrEmpty(DestinationPath))
             {
                 SetStatusMessage("Please select both source and destination folders.", "#F87171");
-                Log("Missing source or destination path.", AppLogLevel.Error);
+                Log("No source or destination folder selected.", AppLogLevel.Error);
                 return;
             }
 
@@ -736,7 +736,6 @@ namespace ShowStasher.MVVM.ViewModels
             }
 
             SetStatusMessage("Preparing preview...", "#60A5FA");
-            Log("Generating dry run preview...", AppLogLevel.Action);
             IsBusy = true;
             Progress = 0;
 
@@ -747,7 +746,7 @@ namespace ShowStasher.MVVM.ViewModels
                 if (previewItems == null || previewItems.Count == 0)
                 {
                     SetStatusMessage("No media files were found to organize.", "#FBBF24");
-                    Log("No valid files were found in the selected source folder.", AppLogLevel.Warning);
+                    Log("No media files found in the source folder.", AppLogLevel.Warning);
                     return;
                 }
 
@@ -778,7 +777,7 @@ namespace ShowStasher.MVVM.ViewModels
                 if (selectedFilesToOrganize.Count == 0)
                 {
                     SetStatusMessage("Organization canceled.");
-                    Log("Organization canceled by user (no files selected).", AppLogLevel.Warning);
+                    Log("Preview canceled — no files selected.", AppLogLevel.Warning);
                     return;
                 }
 
@@ -790,7 +789,7 @@ namespace ShowStasher.MVVM.ViewModels
             catch (Exception ex)
             {
                 SetStatusMessage("Error occurred while preparing the preview.", "#F87171");
-                Log($"Error during preview: {ex.Message}", AppLogLevel.Error);
+                Log($"Preview failed: {ex.Message}", AppLogLevel.Error);
             }
             finally
             {
@@ -805,7 +804,7 @@ namespace ShowStasher.MVVM.ViewModels
                 return;
 
             SetStatusMessage($"Organizing {filesToOrganize.Count} files...", "#60A5FA");
-            Log($"Starting organization of {filesToOrganize.Count} files...", AppLogLevel.Action);
+            Log($"Organizing {filesToOrganize.Count} file(s).", AppLogLevel.Action);
 
             var progressReporter = new Progress<int>(percent => Progress = percent);
             var statusReporter = new Progress<FileStatusUpdate>(ApplyFileStatus);
@@ -842,7 +841,6 @@ namespace ShowStasher.MVVM.ViewModels
                     SetStatusMessage(
                         $"Finished with {failed} failure(s) — {moved} moved, {skipped} skipped.",
                         "#F87171");
-                    Log($"{failed} file(s) failed. Use 'Copy error report' for details.", AppLogLevel.Error);
                 }
                 else if (moved == 0 && skipped > 0)
                 {
@@ -855,7 +853,11 @@ namespace ShowStasher.MVVM.ViewModels
                         "#34D399");
                 }
 
-                Log("Finished organizing selected files.", AppLogLevel.Success);
+                Log(
+                    failed > 0
+                        ? $"Finished — {moved} moved, {skipped} skipped, {failed} failed. Use 'Copy error report' for details."
+                        : $"Finished — {moved} moved, {skipped} skipped.",
+                    failed > 0 ? AppLogLevel.Error : AppLogLevel.Success);
 
                 if (NotificationsEnabled)
                 {
@@ -874,7 +876,7 @@ namespace ShowStasher.MVVM.ViewModels
             catch (Exception ex)
             {
                 SetStatusMessage("Error occurred during organizing.", "#F87171");
-                Log($"Error during organization: {ex.Message}", AppLogLevel.Error);
+                Log($"Organization failed: {ex.Message}", AppLogLevel.Error);
             }
             finally
             {
@@ -953,7 +955,7 @@ namespace ShowStasher.MVVM.ViewModels
                 SourcePath = path
             }).ToList();
 
-            Log($"Retrying {retryItems.Count} failed file(s)...", AppLogLevel.Action);
+            Log($"Retrying {retryItems.Count} failed file(s).", AppLogLevel.Action);
             await RunOrganizationAsync(retryItems);
         }
 
@@ -1085,7 +1087,7 @@ namespace ShowStasher.MVVM.ViewModels
             if (IsOrganizing && _cts != null)
             {
                 _cts.Cancel();
-                Log("Stopping organization session...", AppLogLevel.Warning);
+                Log("Stopping organization.", AppLogLevel.Warning);
                 SetStatusMessage("Stopping transfer...", "#FBBF24");
             }
         }
@@ -1158,17 +1160,16 @@ namespace ShowStasher.MVVM.ViewModels
             else
             {
                 tmdbService = new TMDbService(tmdbApiKey, cacheService, Log, selectionService);
-                Log("TMDb Service initialized successfully.", AppLogLevel.Success);
+                Log("TMDb service ready.", AppLogLevel.Success);
             }
 
             var jikanService = new JikanService(cacheService, Log);
-            var displayTitleResolverService = new DisplayTitleResolverService(tmdbService, jikanService, Log);
+            var displayTitleResolverService = new DisplayTitleResolverService(tmdbService, jikanService);
             var planner = new DestinationPlanner(_options);
 
             _fileOrganizerService = new FileOrganizerService(
                 Log, tmdbService, jikanService, cacheService, displayTitleResolverService, planner, _options);
 
-            Log("Services initialized.", AppLogLevel.Info);
         }
 
         private async Task<string> EnsureTmdbApiKeyAsync()
@@ -1199,7 +1200,7 @@ namespace ShowStasher.MVVM.ViewModels
 
                 if (string.IsNullOrWhiteSpace(apiKey))
                 {
-                    Log("ERROR: TMDb API key is still missing after prompt.");
+                    Log("TMDb API key is still missing.", AppLogLevel.Error);
                 }
             }
 
@@ -1241,54 +1242,35 @@ namespace ShowStasher.MVVM.ViewModels
 
         private void Log(string message, AppLogLevel level = AppLogLevel.Info)
         {
-            string color;
-            string icon;
-            string levelText;
+            (string color, string icon, string levelText) = level switch
+            {
+                AppLogLevel.Success => ("#34D399", "✔", "SUCCESS"),
+                AppLogLevel.Error => ("#F87171", "✖", "ERROR"),
+                AppLogLevel.Warning => ("#FBBF24", "⚠", "WARN"),
+                AppLogLevel.Debug => ("#F59E0B", "🐞", "DEBUG"),
+                AppLogLevel.Action => ("#60A5FA", "🚀", "ACTION"),
+                _ => ("#94A3B8", "ℹ", "INFO"),
+            };
 
             switch (level)
             {
-                case AppLogLevel.Success:
-                    color = "#34D399";
-                    icon = "✔";
-                    levelText = "SUCCESS";
-                    _logger.Information("{Level}: {Message}", levelText, message);
-                    break;
-
                 case AppLogLevel.Error:
-                    color = "#F87171";
-                    icon = "✖";
-                    levelText = "ERROR";
                     _logger.Error("{Level}: {Message}", levelText, message);
                     break;
-
                 case AppLogLevel.Warning:
-                    color = "#FBBF24";
-                    icon = "⚠";
-                    levelText = "WARN";
                     _logger.Warning("{Level}: {Message}", levelText, message);
                     break;
-
                 case AppLogLevel.Debug:
-                    color = "#F59E0B";
-                    icon = "🐞";
-                    levelText = "DEBUG";
                     _logger.Debug("{Level}: {Message}", levelText, message);
                     break;
-
-                case AppLogLevel.Action:
-                    color = "#60A5FA";
-                    icon = "🚀";
-                    levelText = "ACTION";
-                    _logger.Information("{Level}: {Message}", levelText, message);
-                    break;
-
                 default:
-                    color = "#94A3B8";
-                    icon = "ℹ";
-                    levelText = "INFO";
                     _logger.Information("{Level}: {Message}", levelText, message);
                     break;
             }
+
+            // Debug details go to the logger only; the panel is for user-facing messages.
+            if (level == AppLogLevel.Debug)
+                return;
 
             var log = new LogEntry
             {

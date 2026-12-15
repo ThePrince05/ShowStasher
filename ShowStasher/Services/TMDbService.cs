@@ -49,11 +49,9 @@ namespace ShowStasher.Services
             var cached = await _dbService.GetCachedMetadataAsync(title, "Series", year: null, season: season, episode: episode);
             if (cached != null)
             {
-                _log($"Series '{title}' S{season}E{episode} found in cache.", AppLogLevel.Success);
                 return cached;
             }
 
-            _log($"Searching for series title '{title}' on TMDb.", AppLogLevel.Info);
             int? tvId;
             try
             {
@@ -61,17 +59,15 @@ namespace ShowStasher.Services
             }
             catch (HttpRequestException e)
             {
-                _log($"Network error while fetching series ID: {e.Message}", AppLogLevel.Error);
+                _log($"TMDb series lookup failed for '{title}': {e.Message}", AppLogLevel.Error);
                 return null;
             }
 
             if (tvId == null)
             {
-                _log($"No TMDb match found for series title '{title}'.", AppLogLevel.Warning);
                 return null;
             }
 
-            _log($"Found series ID {tvId} for '{title}'.", AppLogLevel.Info);
 
             bool seasonFetched = false;
             string seriesDisplayTitle = title; // fallback
@@ -81,7 +77,6 @@ namespace ShowStasher.Services
                 try
                 {
                     string seriesUrl = $"https://api.themoviedb.org/3/tv/{tvId}?api_key={_apiKey}";
-                    _log($"Fetching series metadata from {RedactUrl(seriesUrl)}", AppLogLevel.Info);
 
                     ApiResponse seriesResponse = await _api.GetStringAsync(seriesUrl);
                     seriesResponse.EnsureSuccess();
@@ -105,7 +100,6 @@ namespace ShowStasher.Services
                     Task<string> pgTask = GetPgRatingAsync(tvId.Value, isMovie: false);
 
                     string seasonUrl = $"https://api.themoviedb.org/3/tv/{tvId}/season/{season}?api_key={_apiKey}";
-                    _log($"Fetching season metadata from {RedactUrl(seasonUrl)}", AppLogLevel.Info);
 
                     ApiResponse response = await _api.GetStringAsync(seasonUrl);
                     response.EnsureSuccess();
@@ -127,13 +121,11 @@ namespace ShowStasher.Services
 
                             if (string.IsNullOrWhiteSpace(epTitle) || string.IsNullOrWhiteSpace(airDateStr))
                             {
-                                _log($"Skipping episode S{season}E{epNum} due to missing title or air date.", AppLogLevel.Warning);
                                 continue;
                             }
 
                             if (!DateTime.TryParse(airDateStr, out var airDate) || airDate > DateTime.Today)
                             {
-                                _log($"Skipping episode S{season}E{epNum} with future air date ({airDateStr}).", AppLogLevel.Warning);
                                 continue;
                             }
 
@@ -156,7 +148,6 @@ namespace ShowStasher.Services
                             // Save under the filename-based normalized key (caller-provided title)
                             string normalizedKey = NormalizeTitleKey(title);
                             await _dbService.SaveMetadataAsync(normalizedKey, episodeMeta);
-                            _log($"Saved metadata (key='{normalizedKey}') for S{season}E{epNum} - '{epTitle}'.", AppLogLevel.Success);
                         }
 
                         seasonFetched = true;
@@ -164,7 +155,7 @@ namespace ShowStasher.Services
                 }
                 catch (Exception ex)
                 {
-                    _log($"Failed to prefetch season metadata: {ex.Message}", AppLogLevel.Warning);
+                    _log($"Could not fetch season details for '{title}' — falling back to single-episode lookup: {ex.Message}", AppLogLevel.Warning);
                 }
             }
 
@@ -172,7 +163,6 @@ namespace ShowStasher.Services
             var final = await _dbService.GetCachedMetadataAsync(title, "Series", year: null, season: season, episode: episode);
             if (final != null)
             {
-                _log($"Metadata for '{title}' S{season}E{episode} retrieved from cache.", AppLogLevel.Success);
                 return final;
             }
 
@@ -182,7 +172,6 @@ namespace ShowStasher.Services
                 try
                 {
                     string epUrl = $"https://api.themoviedb.org/3/tv/{tvId}/season/{season}/episode/{episode}?api_key={_apiKey}";
-                    _log($"Fetching individual episode metadata from {RedactUrl(epUrl)}", AppLogLevel.Info);
 
                     ApiResponse epResponse = await _api.GetStringAsync(epUrl);
                     epResponse.EnsureSuccess();
@@ -191,7 +180,7 @@ namespace ShowStasher.Services
                     var epTitle = ep["name"]?.ToString() ?? "";
                     if (string.IsNullOrWhiteSpace(epTitle))
                     {
-                        _log("Episode title not found during fallback fetch.", AppLogLevel.Warning);
+                        _log($"No episode title found for '{title}' S{season}E{episode}.", AppLogLevel.Warning);
                         return null;
                     }
 
@@ -233,17 +222,16 @@ namespace ShowStasher.Services
 
                     string normalizedKey = NormalizeTitleKey(title);
                     await _dbService.SaveMetadataAsync(normalizedKey, episodeMeta);
-                    _log($"Fallback episode metadata saved for '{title}' S{season}E{episode}. (key='{normalizedKey}')", AppLogLevel.Success);
 
                     return episodeMeta;
                 }
                 catch (Exception ex)
                 {
-                    _log($"Fallback fetch failed: {ex.Message}", AppLogLevel.Error);
+                    _log($"TMDb episode lookup failed for '{title}': {ex.Message}", AppLogLevel.Error);
                 }
             }
 
-            _log($"No metadata found for '{title}' S{season}E{episode}.", AppLogLevel.Error);
+            _log($"No metadata found for '{title}' S{season}E{episode}", AppLogLevel.Error);
             return null;
         }
 
@@ -253,11 +241,9 @@ namespace ShowStasher.Services
             var cached = await _dbService.GetCachedMetadataAsync(title, "Movie", year: year, season: null, episode: null);
             if (cached != null)
             {
-                _log($"Cache hit for movie '{title}'", AppLogLevel.Success);
                 return cached;
             }
 
-            _log($"Searching movie '{title}'", AppLogLevel.Action);
 
             try
             {
@@ -270,7 +256,7 @@ namespace ShowStasher.Services
 
                 if (results == null || !results.Any())
                 {
-                    _log($"No results found for movie '{title}'", AppLogLevel.Warning);
+                    _log($"No TMDb match for movie '{title}'", AppLogLevel.Warning);
                     return null;
                 }
 
@@ -290,17 +276,16 @@ namespace ShowStasher.Services
 
                 if (selectedId == null)
                 {
-                    _log("Movie selection cancelled by user", AppLogLevel.Warning);
+                    _log($"Movie selection cancelled — '{title}' skipped", AppLogLevel.Warning);
                     return null;
                 }
 
                 var detailsUrl = $"https://api.themoviedb.org/3/movie/{selectedId}?api_key={_apiKey}";
-                _log($"Fetching details from {RedactUrl(detailsUrl)}", AppLogLevel.Action);
 
                 ApiResponse detailsResponse = await _api.GetStringAsync(detailsUrl);
                 if (detailsResponse.StatusCode == HttpStatusCode.NotFound)
                 {
-                    _log($"Movie details not found (404) for ID {selectedId}", AppLogLevel.Warning);
+                    _log($"Movie details not found on TMDb for '{title}'", AppLogLevel.Warning);
                     return null;
                 }
                 detailsResponse.EnsureSuccess();
@@ -331,13 +316,12 @@ namespace ShowStasher.Services
                 string normalizedKey = NormalizeTitleKey(title);
                 await _dbService.SaveMetadataAsync(normalizedKey, metadata);
 
-                _log($"Movie metadata cached for '{metadata.Title}' (key='{normalizedKey}')", AppLogLevel.Success);
 
                 return metadata;
             }
             catch (HttpRequestException e)
             {
-                _log($"HTTP error fetching movie metadata: {e.Message}", AppLogLevel.Error);
+                _log($"TMDb movie lookup failed for '{title}': {e.Message}", AppLogLevel.Error);
                 return null;
             }
         }
@@ -378,7 +362,7 @@ namespace ShowStasher.Services
             }
             catch (Exception ex)
             {
-                _log?.Invoke($"GetDisplayTitleAsync failed for '{title}': {ex.Message}", AppLogLevel.Warning);
+                _log?.Invoke($"Could not resolve display title for '{title}': {ex.Message}", AppLogLevel.Warning);
             }
 
             return title; // fallback
@@ -392,25 +376,23 @@ namespace ShowStasher.Services
         {
             try
             {
-                _log($"Starting poster download from {url}", AppLogLevel.Action);
 
                 var data = await _api.GetByteArrayAsync(url);
                 await File.WriteAllBytesAsync(savePath, data);
 
-                _log($"Poster saved to {Path.GetDirectoryName(savePath)}", AppLogLevel.Success);
                 return true;
             }
             catch (TaskCanceledException)
             {
-                _log($"Timeout downloading poster: {Path.GetFileName(savePath)}", AppLogLevel.Warning);
+                _log($"Poster download timed out: {Path.GetFileName(savePath)}", AppLogLevel.Warning);
             }
             catch (HttpRequestException e)
             {
-                _log($"HTTP error downloading poster: {e.Message}", AppLogLevel.Error);
+                _log($"Poster download failed: {e.Message}", AppLogLevel.Error);
             }
             catch (Exception e)
             {
-                _log($"Unexpected error downloading poster: {e.Message}", AppLogLevel.Error);
+                _log($"Poster download failed: {e.Message}", AppLogLevel.Error);
             }
 
             return false;
@@ -420,7 +402,6 @@ namespace ShowStasher.Services
 
         private async Task<int?> GetTvShowIdAsync(string title)
         {
-            _log($"Searching TV series: '{title}'", AppLogLevel.Action);
 
             var searchUrl = $"https://api.themoviedb.org/3/search/tv?api_key={_apiKey}&query={Uri.EscapeDataString(title)}";
 
@@ -433,7 +414,7 @@ namespace ShowStasher.Services
 
                 if (results == null || !results.Any())
                 {
-                    _log($"No TV series results found for '{title}'.", AppLogLevel.Warning);
+                    _log($"No TMDb match for series '{title}'", AppLogLevel.Warning);
                     return null;
                 }
 
@@ -452,24 +433,18 @@ namespace ShowStasher.Services
                     : await _selectionService.PromptUserToSelectSeriesAsync(title, candidates);
 
                 if (selectedId == null)
-                {
-                    _log("User cancelled TV series selection.", AppLogLevel.Info);
-                }
-                else
-                {
-                    _log($"Selected TV series ID: {selectedId}", AppLogLevel.Success);
-                }
+                    _log("Selection cancelled.", AppLogLevel.Warning);
 
                 return selectedId;
             }
             catch (HttpRequestException e)
             {
-                _log($"HTTP error while searching TV series: {e.Message}", AppLogLevel.Error);
+                _log($"TMDb series search failed for '{title}': {e.Message}", AppLogLevel.Error);
                 return null;
             }
             catch (Exception e)
             {
-                _log($"Unexpected error while searching TV series: {e.Message}", AppLogLevel.Error);
+                _log($"TMDb series search failed for '{title}': {e.Message}", AppLogLevel.Error);
                 return null;
             }
         }
@@ -486,10 +461,6 @@ namespace ShowStasher.Services
                         .Trim();
         }
 
-        /// <summary>Keeps the API key out of the visible log.</summary>
-        private static string RedactUrl(string url) =>
-            Regex.Replace(url, @"api_key=[^&]+", "api_key=***");
-
 
         private async Task<string> GetPgRatingAsync(int tmdbId, bool isMovie)
         {
@@ -497,7 +468,6 @@ namespace ShowStasher.Services
                 ? $"https://api.themoviedb.org/3/movie/{tmdbId}/release_dates?api_key={_apiKey}"
                 : $"https://api.themoviedb.org/3/tv/{tmdbId}/content_ratings?api_key={_apiKey}";
 
-            _log($"Fetching PG rating from {(isMovie ? "movie" : "TV")} endpoint: {RedactUrl(endpoint)}", AppLogLevel.Action);
 
             try
             {
@@ -521,13 +491,12 @@ namespace ShowStasher.Services
                 }
 
                 var convertedRating = ConvertUsToSouthAfricaRating(usRating ?? string.Empty);
-                _log($"Converted US rating '{usRating}' to South African rating '{convertedRating}'.", AppLogLevel.Success);
 
                 return convertedRating;
             }
             catch (Exception ex)
             {
-                _log($"Failed to fetch PG rating: {ex.Message}", AppLogLevel.Error);
+                _log($"Could not fetch age rating ({ex.Message}) — using default.", AppLogLevel.Warning);
                 return "PG"; // Default fallback rating
             }
         }
@@ -566,7 +535,6 @@ namespace ShowStasher.Services
         private async Task<string> GetCastAsync(string mediaType, int id)
         {
             var url = $"https://api.themoviedb.org/3/{mediaType}/{id}/credits?api_key={_apiKey}";
-            _log($"Fetching cast info from: {RedactUrl(url)}", AppLogLevel.Action);
 
             try
             {
@@ -595,13 +563,12 @@ namespace ShowStasher.Services
                     castList.Add($"Director: {director}");
 
                 var combinedCast = string.Join(", ", castList);
-                _log($"Fetched cast: {combinedCast}", AppLogLevel.Success);
 
                 return combinedCast;
             }
             catch (Exception ex)
             {
-                _log($"Failed to fetch cast for {mediaType}/{id}: {ex.Message}", AppLogLevel.Warning);
+                _log($"Could not fetch cast: {ex.Message}", AppLogLevel.Warning);
                 return string.Empty;
             }
         }

@@ -66,7 +66,7 @@ namespace ShowStasher.Services
 
             if (selectedFiles.Count == 0)
             {
-                _log("No files selected for organization.", AppLogLevel.Warning);
+                _log("No files selected to organize.", AppLogLevel.Warning);
                 progress?.Report(100);
                 return result;
             }
@@ -76,7 +76,6 @@ namespace ShowStasher.Services
             foreach (string file in selectedFiles)
                 onStatus?.Invoke(new FileStatusUpdate(file, TransferStatus.Queued));
 
-            _log($"Organizing {selectedFiles.Count} files...", AppLogLevel.Action);
 
             await Task.Run(async () =>
             {
@@ -94,7 +93,7 @@ namespace ShowStasher.Services
                         var parsed = FilenameParser.Parse(file);
                         if (string.IsNullOrWhiteSpace(parsed.Title))
                         {
-                            _log($"Skipped: Could not parse title from '{Path.GetFileName(file)}'.", AppLogLevel.Warning);
+                            _log($"Skipped '{Path.GetFileName(file)}': could not parse a title from the filename.", AppLogLevel.Warning);
                             result.Skipped.Add(file);
                             onStatus?.Invoke(new FileStatusUpdate(file, TransferStatus.Skipped, "Could not parse a title from the filename."));
                             continue;
@@ -106,7 +105,7 @@ namespace ShowStasher.Services
 
                         if (!processedEpisodes.Add(episodeKey))
                         {
-                            _log($"Skipped: '{Path.GetFileName(file)}' duplicates another episode in this batch.", AppLogLevel.Warning);
+                            _log($"Skipped '{Path.GetFileName(file)}': duplicate episode in this batch.", AppLogLevel.Warning);
                             result.Skipped.Add(file);
                             onStatus?.Invoke(new FileStatusUpdate(file, TransferStatus.Skipped, "Duplicates another file in this batch."));
                             continue;
@@ -120,7 +119,7 @@ namespace ShowStasher.Services
 
                             if (metadata == null)
                             {
-                                _log($"No cached metadata found for '{parsed.Title}', falling back to filename data.", AppLogLevel.Warning);
+                                _log($"No cached metadata for '{parsed.Title}' — using filename details.", AppLogLevel.Warning);
                                 metadata = new MediaMetadata
                                 {
                                     LookupKey = parsed.Title,
@@ -137,7 +136,7 @@ namespace ShowStasher.Services
 
                             if (metadata == null)
                             {
-                                _log($"Skipped: Metadata not found for '{parsed.Title}' S{parsed.Season}E{parsed.Episode}.", AppLogLevel.Warning);
+                                _log($"Skipped '{Path.GetFileName(file)}': no metadata found for '{parsed.Title}'{(parsed.Season.HasValue && parsed.Episode.HasValue ? $" S{parsed.Season:D2}E{parsed.Episode:D2}" : "")}.", AppLogLevel.Warning);
                                 result.Skipped.Add(file);
                                 onStatus?.Invoke(new FileStatusUpdate(file, TransferStatus.Skipped, "No metadata match was found."));
                                 continue;
@@ -169,7 +168,7 @@ namespace ShowStasher.Services
                     }
                     catch (Exception ex)
                     {
-                        _log($"Error processing '{Path.GetFileName(file)}': {ex.Message}", AppLogLevel.Error);
+                        _log($"Failed to organize '{Path.GetFileName(file)}': {ex.Message}", AppLogLevel.Error);
                         result.Failed.Add(file);
                         onStatus?.Invoke(new FileStatusUpdate(file, TransferStatus.Failed, ex.Message));
                     }
@@ -182,7 +181,6 @@ namespace ShowStasher.Services
                 }
             }, cancellationToken);
 
-            _log("Organization complete.", AppLogLevel.Success);
             return result;
         }
 
@@ -210,7 +208,6 @@ namespace ShowStasher.Services
         {
             if (string.IsNullOrWhiteSpace(parsed.Title))
             {
-                _log("Parsed title is null/empty during cache lookup — skipping", AppLogLevel.Warning);
                 return null;
             }
 
@@ -231,7 +228,6 @@ namespace ShowStasher.Services
                     return cached;
                 }
 
-                _log($"No cached metadata found for series/anime '{parsed.Title}'", AppLogLevel.Warning);
             }
             else
             {
@@ -247,7 +243,6 @@ namespace ShowStasher.Services
                     return cached;
                 }
 
-                _log($"No cached metadata found for movie '{parsed.Title}'", AppLogLevel.Warning);
             }
 
             return null;
@@ -257,7 +252,6 @@ namespace ShowStasher.Services
         {
             if (string.IsNullOrWhiteSpace(parsed.Title))
             {
-                _log("Parsed title is null/empty during metadata ensure — skipping", AppLogLevel.Warning);
                 return null;
             }
 
@@ -270,13 +264,11 @@ namespace ShowStasher.Services
                 {
                     cached.Type = parsed.Type;
                     cached.LookupKey = normalizedKey;
-                    _log($"Cache hit for key='{normalizedKey}' -> using cached display title '{cached.Title}'", AppLogLevel.Success);
                     return cached;
                 }
 
                 if (isOfflineMode)
                 {
-                    _log($"Offline mode: No cache found for '{parsed.Title}' (key='{normalizedKey}')", AppLogLevel.Info);
                     return null;
                 }
 
@@ -287,12 +279,12 @@ namespace ShowStasher.Services
                 if (parsed.Type.Equals("Anime", StringComparison.OrdinalIgnoreCase))
                 {
                     try { fetched = await _jikanService.GetAnimeMetadataAsync(parsed.Title, parsed.Season, parsed.Episode); }
-                    catch (Exception ex) { _log($"Jikan fetch failed: {parsed.Title} – {ex.Message}", AppLogLevel.Error); }
+                    catch (Exception ex) { _log($"Jikan lookup failed for '{parsed.Title}': {ex.Message}", AppLogLevel.Warning); }
 
                     if (fetched == null && _tmdbService != null)
                     {
                         try { fetched = await _tmdbService.GetSeriesMetadataAsync(parsed.Title, parsed.Season, parsed.Episode); }
-                        catch (Exception ex) { _log($"TMDb fallback failed: {parsed.Title} – {ex.Message}", AppLogLevel.Error); }
+                        catch (Exception ex) { _log($"TMDb fallback lookup failed for '{parsed.Title}': {ex.Message}", AppLogLevel.Warning); }
                     }
                 }
                 else if (parsed.Type.Equals("Series", StringComparison.OrdinalIgnoreCase))
@@ -300,13 +292,13 @@ namespace ShowStasher.Services
                     if (_tmdbService != null)
                     {
                         try { fetched = await _tmdbService.GetSeriesMetadataAsync(parsed.Title, parsed.Season, parsed.Episode); }
-                        catch (Exception ex) { _log($"TMDb series fetch failed: {parsed.Title} – {ex.Message}", AppLogLevel.Error); }
+                        catch (Exception ex) { _log($"TMDb lookup failed for '{parsed.Title}': {ex.Message}", AppLogLevel.Warning); }
                     }
 
                     if (fetched == null)
                     {
                         try { fetched = await _jikanService.GetAnimeMetadataAsync(parsed.Title, parsed.Season, parsed.Episode); }
-                        catch (Exception ex) { _log($"Jikan fallback failed: {parsed.Title} – {ex.Message}", AppLogLevel.Error); }
+                        catch (Exception ex) { _log($"Jikan fallback lookup failed for '{parsed.Title}': {ex.Message}", AppLogLevel.Warning); }
                     }
                 }
                 else
@@ -314,7 +306,7 @@ namespace ShowStasher.Services
                     if (_tmdbService != null)
                     {
                         try { fetched = await _tmdbService.GetMovieMetadataAsync(parsed.Title, parsed.Year); }
-                        catch (Exception ex) { _log($"TMDb movie fetch failed: {parsed.Title} – {ex.Message}", AppLogLevel.Error); }
+                        catch (Exception ex) { _log($"TMDb lookup failed for '{parsed.Title}': {ex.Message}", AppLogLevel.Warning); }
                     }
                 }
 
@@ -329,14 +321,7 @@ namespace ShowStasher.Services
 
                     var exist = await _dbService.GetCachedMetadataAsync(normalizedKey, parsed.Type, parsed.Year, parsed.Season, parsed.Episode);
                     if (exist == null)
-                    {
-                        _log($"Caching new metadata under key='{normalizedKey}' (DisplayTitle='{fetched.Title ?? displayTitle}')", AppLogLevel.Action);
                         await _dbService.SaveMetadataAsync(normalizedKey, fetched);
-                    }
-                    else
-                    {
-                        _log($"Metadata already cached for key='{normalizedKey}'", AppLogLevel.Info);
-                    }
 
                     return fetched;
                 }
@@ -355,23 +340,21 @@ namespace ShowStasher.Services
 
                     try
                     {
-                        _log($"Caching minimal metadata under key='{normalizedKey}' (DisplayTitle='{displayTitle}')", AppLogLevel.Action);
                         await _dbService.SaveMetadataAsync(normalizedKey, minimal);
                     }
                     catch (Exception ex)
                     {
-                        _log($"Failed to cache minimal metadata for '{parsed.Title}' – {ex.Message}", AppLogLevel.Error);
+                        _log($"Could not save metadata for '{parsed.Title}': {ex.Message}", AppLogLevel.Error);
                     }
 
                     return minimal;
                 }
 
-                _log($"Failed to fetch metadata for '{parsed.Title}' and no display title resolved.", AppLogLevel.Error);
                 return null;
             }
             catch (Exception ex)
             {
-                _log($"Unexpected error in EnsureMetadataInCacheAsync for '{parsed.Title}': {ex.Message}", AppLogLevel.Error);
+                _log($"Metadata lookup failed for '{parsed.Title}': {ex.Message}", AppLogLevel.Error);
                 return null;
             }
         }
@@ -392,7 +375,6 @@ namespace ShowStasher.Services
             Directory.CreateDirectory(plan.FolderPath);
 
             string newFilePath = Path.Combine(plan.FolderPath, plan.FileName);
-            _log($"Generated filename: '{Path.GetFileName(newFilePath)}' in folder: '{plan.FolderPath}'", AppLogLevel.Info);
 
             bool overwriting = false;
 
@@ -401,7 +383,7 @@ namespace ShowStasher.Services
                 switch (_options.ConflictPolicy)
                 {
                     case ConflictPolicy.Skip:
-                        _log($"Skipped moving: target already exists → '{newFilePath}'", AppLogLevel.Warning);
+                        _log($"Skipped '{Path.GetFileName(filePath)}': target already exists.", AppLogLevel.Warning);
                         SaveSynopsis(plan.ExtrasFolderPath, metadata, isOfflineMode);
                         await SavePosterAsync(plan.ExtrasFolderPath, metadata, isOfflineMode);
                         return null;
@@ -413,7 +395,7 @@ namespace ShowStasher.Services
 
                     case ConflictPolicy.Rename:
                         newFilePath = DestinationPlanner.GetUniqueFilePath(newFilePath);
-                        _log($"Target exists; keeping both as '{Path.GetFileName(newFilePath)}'", AppLogLevel.Warning);
+                        _log($"Target exists — keeping both as '{Path.GetFileName(newFilePath)}'", AppLogLevel.Warning);
                         break;
                 }
             }
@@ -457,7 +439,7 @@ namespace ShowStasher.Services
                     }
                 }
 
-                _log($"Moved file:\nFROM: {filePath}\nTO:   {newFilePath}", AppLogLevel.Success);
+                _log($"Moved '{Path.GetFileName(filePath)}' → '{Path.GetFileName(newFilePath)}'", AppLogLevel.Success);
                 MoveHistory history = await LogFileMoveToHistoryAsync(filePath, newFilePath, metadata);
 
                 // Subtitles are optional: a failed sidecar never removes the moved video.
@@ -494,7 +476,7 @@ namespace ShowStasher.Services
                 {
                     if (_options.ConflictPolicy == ConflictPolicy.Skip)
                     {
-                        _log($"Sidecar already exists, left in place: '{targetPath}'", AppLogLevel.Warning);
+                        _log($"Sidecar already exists — left in place: '{Path.GetFileName(targetPath)}'", AppLogLevel.Warning);
                         continue;
                     }
 
@@ -505,7 +487,7 @@ namespace ShowStasher.Services
                     else
                     {
                         targetPath = GetUniqueSidecarPath(newVideoPath, sidecar, targetFolder);
-                        _log($"Sidecar exists; keeping both as '{Path.GetFileName(targetPath)}'", AppLogLevel.Warning);
+                        _log($"Sidecar exists — keeping both as '{Path.GetFileName(targetPath)}'", AppLogLevel.Warning);
                     }
                 }
 
@@ -550,7 +532,6 @@ namespace ShowStasher.Services
                         }
                     }
 
-                    _log($"Moved sidecar: '{Path.GetFileName(sidecar.SourcePath)}' → '{Path.GetFileName(targetPath)}'", AppLogLevel.Info);
                 }
                 catch (OperationCanceledException)
                 {
@@ -558,7 +539,7 @@ namespace ShowStasher.Services
                 }
                 catch (Exception ex)
                 {
-                    _log($"Failed to move sidecar '{Path.GetFileName(sidecar.SourcePath)}': {ex.Message}", AppLogLevel.Warning);
+                    _log($"Could not move sidecar '{Path.GetFileName(sidecar.SourcePath)}': {ex.Message}", AppLogLevel.Warning);
                 }
             }
         }
@@ -639,7 +620,7 @@ namespace ShowStasher.Services
                 var parsed = FilenameParser.Parse(file);
                 if (string.IsNullOrWhiteSpace(parsed.Title))
                 {
-                    _log($"Could not parse title from '{file}'", AppLogLevel.Warning);
+                    _log($"Preview skipped '{Path.GetFileName(file)}': could not parse a title.", AppLogLevel.Warning);
                     continue;
                 }
 
@@ -662,7 +643,7 @@ namespace ShowStasher.Services
                     metadata = await EnsureMetadataInCacheAsync(parsed, isOfflineMode);
                     if (metadata == null)
                     {
-                        _log($"Failed to fetch metadata for '{parsed.Title}' — skipped from preview", AppLogLevel.Warning);
+                        _log($"Preview skipped '{parsed.Title}': no metadata found.", AppLogLevel.Warning);
                         continue;
                     }
                 }
@@ -852,7 +833,6 @@ namespace ShowStasher.Services
 
             if (string.IsNullOrWhiteSpace(metadata.Synopsis))
             {
-                _log($"Synopsis is empty for '{metadata.Title}', skipping save.", AppLogLevel.Warning);
                 return;
             }
 
@@ -867,7 +847,6 @@ namespace ShowStasher.Services
                     $"Cast: {metadata.Cast} \n\n" +
                     $"{metadata.Synopsis}");
 
-                _log($"Saved synopsis.txt for '{metadata.Title}' in '{folder}'", AppLogLevel.Success);
             }
         }
 
@@ -878,7 +857,6 @@ namespace ShowStasher.Services
 
             if (string.IsNullOrWhiteSpace(metadata.PosterUrl))
             {
-                _log($"No poster URL found for '{metadata.Title}', skipping download.", AppLogLevel.Warning);
                 return;
             }
 
@@ -886,9 +864,7 @@ namespace ShowStasher.Services
 
             if (!File.Exists(posterPath))
             {
-                _log($"Downloading poster for '{metadata.Title}' to '{posterPath}'", AppLogLevel.Action);
                 await _tmdbService.DownloadPosterAsync(metadata.PosterUrl, posterPath);
-                _log($"Poster saved for '{metadata.Title}'", AppLogLevel.Success);
             }
         }
 

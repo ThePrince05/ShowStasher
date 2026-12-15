@@ -98,19 +98,19 @@ namespace ShowStasher.Services
 
             if (source == null)
             {
-                _log("Watch Folder needs an existing source folder.", AppLogLevel.Warning);
+                _log("Watch folder needs an existing source folder.", AppLogLevel.Warning);
                 return false;
             }
 
             if (destination == null)
             {
-                _log("Watch Folder needs an existing destination folder.", AppLogLevel.Warning);
+                _log("Watch folder needs an existing destination folder.", AppLogLevel.Warning);
                 return false;
             }
 
             if (string.Equals(source, destination, StringComparison.OrdinalIgnoreCase))
             {
-                _log("Watch Folder needs different source and destination folders, otherwise organized files would be picked up again.", AppLogLevel.Warning);
+                _log("Watch folder: source and destination must be different folders.", AppLogLevel.Warning);
                 return false;
             }
 
@@ -125,12 +125,12 @@ namespace ShowStasher.Services
                 _cts.Dispose();
                 _cts = null;
                 _isRunning = false;
-                _log($"Watch Folder could not start: {error}", AppLogLevel.Error);
+                _log($"Watch folder could not start: {error}", AppLogLevel.Error);
                 return false;
             }
 
             _isRunning = true;
-            _log($"Watch Folder started on '{source}' → '{destination}'.", AppLogLevel.Success);
+            _log($"Watch folder started — '{source}' → '{destination}'.", AppLogLevel.Success);
             return true;
         }
 
@@ -172,7 +172,7 @@ namespace ShowStasher.Services
             }
 
             if (wasRunning && announce)
-                _log("Watch Folder stopped.", AppLogLevel.Info);
+                _log("Watch folder stopped.", AppLogLevel.Info);
         }
 
         private bool TryStartWatcher(out string? error)
@@ -221,7 +221,7 @@ namespace ShowStasher.Services
                 return;
 
             string reason = e.GetException()?.Message ?? "unknown error";
-            _log($"Watch Folder watcher error ({reason}). Restarting...", AppLogLevel.Warning);
+            _log($"Watch folder error ({reason}) — restarting.", AppLogLevel.Warning);
 
             FileSystemWatcher? watcher = _watcher;
             _watcher = null;
@@ -271,7 +271,7 @@ namespace ShowStasher.Services
                 if (!ready)
                 {
                     if (!token.IsCancellationRequested)
-                        _log($"Watch Folder gave up waiting for '{Path.GetFileName(fullPath)}' to finish copying.", AppLogLevel.Warning);
+                        _log($"Watch folder gave up waiting for '{Path.GetFileName(fullPath)}' to finish copying.", AppLogLevel.Warning);
                     return;
                 }
 
@@ -290,7 +290,7 @@ namespace ShowStasher.Services
                         return;
                     }
 
-                    _log($"Watch Folder detected new arrival: '{Path.GetFileName(fullPath)}'. Organizing...", AppLogLevel.Action);
+                    _log($"Watch folder: new file '{Path.GetFileName(fullPath)}' — organizing.", AppLogLevel.Action);
 
                     var previewItem = new PreviewItem
                     {
@@ -344,7 +344,7 @@ namespace ShowStasher.Services
             }
             catch (Exception ex)
             {
-                _log($"Error auto-organizing watch folder file '{Path.GetFileName(fullPath)}': {ex.Message}", AppLogLevel.Error);
+                _log($"Watch folder failed to organize '{Path.GetFileName(fullPath)}': {ex.Message}", AppLogLevel.Error);
             }
         }
 
