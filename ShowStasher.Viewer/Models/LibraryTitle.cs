@@ -29,6 +29,14 @@ namespace ShowStasher.Viewer.Models
         public int FileCount { get; set; }
 
         /// <summary>
+        /// PosterUrl the current PosterImage was successfully decoded from.
+        /// Empty means no real poster is loaded yet (placeholder/none) — the loader
+        /// retries on the next request and whenever PosterUrl changes. This stops a
+        /// transient download failure from wedging the placeholder forever.
+        /// </summary>
+        public string PosterLoadedUrl { get; set; } = string.Empty;
+
+        /// <summary>
         /// False only for ephemeral titles created from a TMDb candidate that is NOT
         /// in the scanned library (Home → "Trending — not in your library"). Such
         /// titles have metadata/trailer/cast but no file to play.

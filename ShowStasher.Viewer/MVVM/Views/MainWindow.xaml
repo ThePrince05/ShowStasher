@@ -18,6 +18,9 @@
         <DataTemplate DataType="{x:Type vm:DetailViewModel}">
             <views:DetailView />
         </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:WatchLaterViewModel}">
+            <views:WatchLaterView />
+        </DataTemplate>
     </Window.Resources>
 
     <!-- Root surface mirrors the organiser: ThemeWindowBg, radius 12, ThemeBorder.
@@ -64,6 +67,10 @@
                         <StackPanel Margin="6,0,0,0">
                             <Button Style="{StaticResource NavButton}" Content="TV Series" Command="{Binding GoTvCommand}" />
                             <Border Height="2" Background="{StaticResource NdAccent}" Visibility="{Binding IsTvActive, Converter={StaticResource BoolToVisibility}}" />
+                        </StackPanel>
+                        <StackPanel Margin="6,0,0,0">
+                            <Button Style="{StaticResource NavButton}" Content="Watch Later" Command="{Binding GoWatchLaterCommand}" />
+                            <Border Height="2" Background="{StaticResource NdAccent}" Visibility="{Binding IsWatchLaterActive, Converter={StaticResource BoolToVisibility}}" />
                         </StackPanel>
                     </StackPanel>
 

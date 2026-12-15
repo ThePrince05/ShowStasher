@@ -35,13 +35,22 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
 
         [ObservableProperty] private string _trailerButtonText = "▶ Trailer";
         [ObservableProperty] private bool _trailerVisible;
-        [ObservableProperty] private Uri? _trailerUri;
+
+        // WebView2 throws NotImplementedException if Source is ever set to null
+        // (binding activation during navigate-away did exactly that -> crash).
+        // Use about:blank as the neutral value instead of null.
+        [ObservableProperty] private Uri _trailerUri = new Uri("about:blank");
         [ObservableProperty] private string _playButtonText = "▶ Play";
         [ObservableProperty] private int? _selectedSeason;
         [ObservableProperty] private bool _isSeries;
         [ObservableProperty] private bool _isMatched;
         [ObservableProperty] private bool _showEpisodes;
         [ObservableProperty] private string _diskPathText = string.Empty;
+        [ObservableProperty] private bool _isInWatchLater;
+
+        public string WatchLaterButtonText => IsInWatchLater ? "✓ In Watch Later" : "＋ Watch Later";
+
+        partial void OnIsInWatchLaterChanged(bool value) => OnPropertyChanged(nameof(WatchLaterButtonText));
 
         public ObservableCollection<EpisodeFile> Episodes { get; } = new();
         public ObservableCollection<int> Seasons { get; } = new();
@@ -100,6 +109,32 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         }
 
         [RelayCommand]
+        private async Task ToggleWatchLaterAsync()
+        {
+            if (Title == null) return;
+            try
+            {
+                string key = WatchLaterItem.KeyForTitle(Title);
+                if (IsInWatchLater)
+                {
+                    await _owner.Db.RemoveWatchLaterAsync(key);
+                    IsInWatchLater = false;
+                    _owner.StatusText = $"Removed '{Title.DisplayTitle}' from Watch Later.";
+                }
+                else
+                {
+                    await _owner.Db.AddWatchLaterAsync(WatchLaterItem.FromTitle(Title, DateTime.UtcNow));
+                    IsInWatchLater = true;
+                    _owner.StatusText = $"Added '{Title.DisplayTitle}' to Watch Later.";
+                }
+            }
+            catch (Exception ex)
+            {
+                _owner.StatusText = $"Watch Later update failed: {ex.Message}";
+            }
+        }
+
+        [RelayCommand]
         private void OpenFolder()
         {
             if (Title != null && Title.IsOnDisk)
@@ -115,7 +150,9 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                 return;
             }
             TrailerVisible = !TrailerVisible;
-            TrailerUri = TrailerVisible ? new Uri($"https://www.youtube.com/embed/{Title.TrailerYouTubeKey}?autoplay=1&rel=0") : null;
+            TrailerUri = TrailerVisible
+                ? new Uri($"https://www.youtube.com/embed/{Title.TrailerYouTubeKey}?autoplay=1&rel=0")
+                : new Uri("about:blank");
             TrailerButtonText = TrailerVisible ? "■ Close trailer" : "▶ Trailer";
         }
 
@@ -180,7 +217,22 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
             _loadCts = new CancellationTokenSource();
             var ct = _loadCts.Token;
 
+            // Release the previous title's decoded images so browsing many detail
+            // pages doesn't retain a bitmap per title for the whole session.
+            if (_title != null && !ReferenceEquals(_title, title))
+            {
+                _title.BackdropImage = null;
+                _title.PosterImage = null;
+                _title.PosterLoadedUrl = string.Empty;
+            }
+
             Title = title;
+
+            try
+            {
+                IsInWatchLater = await _owner.Db.IsInWatchLaterAsync(WatchLaterItem.KeyForTitle(title));
+            }
+            catch { IsInWatchLater = false; }
             IsSeries = title.Type == "Series";
             ShowEpisodes = title.Type == "Series" && title.IsOnDisk;
             DiskPathText = title.IsOnDisk && !string.IsNullOrWhiteSpace(title.FolderPath)
@@ -188,7 +240,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                 : string.Empty;
             IsMatched = title.IsMatched || title.TmdbId.HasValue;
             TrailerVisible = false;
-            TrailerUri = null;
+            TrailerUri = new Uri("about:blank");
             TrailerButtonText = "▶ Trailer";
             PlayButtonText = title.Type == "Series" ? "▶ Play first episode" : "▶ Play";
 
@@ -310,6 +362,13 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
 
         private void RefreshCastItems()
         {
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher != null && !dispatcher.CheckAccess())
+            {
+                dispatcher.InvokeAsync(RefreshCastItems);
+                return;
+            }
+
             CastItems.Clear();
             if (_title == null) return;
             foreach (var member in _title.Cast.Take(14))

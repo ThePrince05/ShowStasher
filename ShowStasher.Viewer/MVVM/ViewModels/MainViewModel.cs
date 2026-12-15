@@ -40,6 +40,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         public HomeViewModel Home { get; private set; } = null!;
         public BrowseViewModel Browse { get; private set; } = null!;
         public DetailViewModel Detail { get; private set; } = null!;
+        public WatchLaterViewModel WatchLater { get; private set; } = null!;
 
         public IReadOnlyList<LibraryTitle> Library => _library;
         public ViewerDbService Db => _db!;
@@ -51,12 +52,14 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         public bool IsHomeActive => SelectedNav == "Home";
         public bool IsMoviesActive => SelectedNav == "Movies";
         public bool IsTvActive => SelectedNav == "TV";
+        public bool IsWatchLaterActive => SelectedNav == "WatchLater";
 
         public MainViewModel()
         {
             Home = new HomeViewModel(this);
             Browse = new BrowseViewModel(this);
             Detail = new DetailViewModel(this);
+            WatchLater = new WatchLaterViewModel(this);
             CurrentView = Home;
             _ = InitializeAsync();
         }
@@ -66,6 +69,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
             OnPropertyChanged(nameof(IsHomeActive));
             OnPropertyChanged(nameof(IsMoviesActive));
             OnPropertyChanged(nameof(IsTvActive));
+            OnPropertyChanged(nameof(IsWatchLaterActive));
         }
 
         partial void OnSearchTextChanged(string value)
@@ -95,7 +99,11 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                 if (savedTvPath == null) await _db.SaveSettingAsync("ViewerTvPath", TvPath);
 
                 var api = new ApiHttpClient(Log, new ApiThrottle(25, TimeSpan.FromSeconds(1)));
-                _posters = new PosterCacheService(api, Log);
+                // Images use a separate, unthrottled client: sharing the TMDb API
+                // throttle queued poster downloads behind metadata calls, so pages
+                // rendered with placeholders for a long time.
+                var imageApi = new ApiHttpClient(Log);
+                _posters = new PosterCacheService(imageApi, Log);
                 _tmdb = new TmdbClient(TmdbApiKey, api, Log);
                 _recommendations = new RecommendationService(_tmdb, _db, Log);
 
@@ -274,6 +282,10 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
             {
                 await Application.Current.Dispatcher.InvokeAsync(() => { IsBusy = false; ProgressValue = 0; });
                 Browse.RefreshGenres();
+                // Titles enriched since their cards were first shown may still be
+                // sitting on a placeholder; re-request posters for what's visible.
+                RequestPosters(Browse.Items.ToList());
+                RequestPosters(Home.Trending.Concat(Home.ForYou).ToList());
             }
         }
 
@@ -303,6 +315,8 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                         title.RefreshComputed();
                     }
                 });
+                // A poster that was a placeholder (or never requested) now has a URL.
+                _ = LoadPosterAsync(title);
                 return true;
             }
             catch (OperationCanceledException) { throw; }
@@ -341,10 +355,46 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
 
         public async Task LoadPosterAsync(LibraryTitle title)
         {
-            if (_posters == null || title.PosterImage != null) return;
-            var image = await _posters.GetPosterImageAsync(title);
-            if (image != null)
-                await Application.Current.Dispatcher.InvokeAsync(() => title.PosterImage = image);
+            if (_posters == null || title == null) return;
+            try
+            {
+                if (string.IsNullOrWhiteSpace(title.PosterUrl))
+                {
+                    if (title.PosterImage == null)
+                    {
+                        var placeholder = _posters.PlaceholderImage;
+                        var d0 = Application.Current?.Dispatcher;
+                        if (d0 != null) await d0.InvokeAsync(() => title.PosterImage = placeholder);
+                    }
+                    return;
+                }
+
+                // Already showing the real poster for this exact URL?
+                if (title.PosterImage != null && title.PosterLoadedUrl == title.PosterUrl) return;
+
+                var image = await _posters.GetPosterImageAsync(title);
+                var dispatcher = Application.Current?.Dispatcher;
+                if (dispatcher == null) return;
+                await dispatcher.InvokeAsync(() =>
+                {
+                    if (image != null)
+                    {
+                        // Mark loaded BEFORE assigning so hover/re-components see a consistent pair.
+                        title.PosterLoadedUrl = title.PosterUrl;
+                        title.PosterImage = image;
+                    }
+                    else if (title.PosterImage == null)
+                    {
+                        // Transient failure: show placeholder but leave PosterLoadedUrl
+                        // unset so the next request retries the real poster.
+                        title.PosterImage = _posters!.PlaceholderImage;
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                Log($"Poster load failed for '{title.DisplayTitle}': {ex.Message}", "WARN");
+            }
         }
 
         public void RequestPosters(IEnumerable<LibraryTitle> titles)
@@ -357,7 +407,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
             if (title == null) return;
             SelectedNav = string.Empty;
             CurrentView = Detail;
-            _ = Detail.LoadAsync(title);
+            _ = OpenDetailSafeAsync(() => Detail.LoadAsync(title));
         }
 
         /// <summary>Opens a TMDb candidate that is not in the library (metadata-only detail: trailer/cast, no playback).</summary>
@@ -366,7 +416,23 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
             if (candidate == null) return;
             SelectedNav = string.Empty;
             CurrentView = Detail;
-            _ = Detail.LoadCandidateAsync(candidate);
+            _ = OpenDetailSafeAsync(() => Detail.LoadCandidateAsync(candidate));
+        }
+
+        // Fire-and-forget detail loads must never surface as unobserved faults.
+        private async Task OpenDetailSafeAsync(Func<Task> load)
+        {
+            try { await load(); }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { Log($"Could not open details: {ex.Message}", "ERROR"); }
+        }
+
+        [RelayCommand]
+        private async Task GoWatchLaterAsync()
+        {
+            SelectedNav = "WatchLater";
+            CurrentView = WatchLater;
+            await WatchLater.RefreshAsync();
         }
 
         [RelayCommand]
@@ -413,7 +479,8 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
             if (_tmdb != null && _tmdb.HasApiKey != !string.IsNullOrWhiteSpace(tmdbApiKey))
             {
                 var api = new ApiHttpClient(Log, new ApiThrottle(25, TimeSpan.FromSeconds(1)));
-                _posters = new PosterCacheService(api, Log);
+                var imageApi = new ApiHttpClient(Log);
+                _posters = new PosterCacheService(imageApi, Log);
                 _tmdb = new TmdbClient(tmdbApiKey, api, Log);
                 _recommendations = new RecommendationService(_tmdb, _db, Log);
             }

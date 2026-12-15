@@ -10,6 +10,7 @@ namespace ShowStasher.Viewer.MVVM.Views
     {
         private bool _webViewReady;
         private bool _webViewFailed;
+        private Task? _webViewInitTask;
 
         public DetailView()
         {
@@ -33,22 +34,48 @@ namespace ShowStasher.Viewer.MVVM.Views
 
         private async void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
         {
+            if (e.PropertyName == nameof(DetailViewModel.TrailerUri))
+            {
+                ApplyTrailerSource();
+                return;
+            }
+
             if (e.PropertyName == nameof(DetailViewModel.TrailerVisible) &&
                 DataContext is DetailViewModel vm && vm.TrailerVisible)
             {
                 await EnsureWebViewAsync();
+                ApplyTrailerSource();
+            }
+        }
+
+        private void ApplyTrailerSource()
+        {
+            if (!_webViewReady) return;
+            if (DataContext is DetailViewModel vm && vm.TrailerUri != null &&
+                TrailerWebView.Source != vm.TrailerUri)
+            {
+                TrailerWebView.Source = vm.TrailerUri;
             }
         }
 
         private async Task EnsureWebViewAsync()
         {
             if (_webViewReady || _webViewFailed) return;
+            // Loaded + TrailerVisible can race here; share one in-flight init
+            // instead of calling EnsureCoreWebView2Async concurrently.
+            _webViewInitTask ??= InitWebViewAsync();
+            await _webViewInitTask;
+        }
+
+        private async Task InitWebViewAsync()
+        {
             try
             {
                 await TrailerWebView.EnsureCoreWebView2Async(null);
                 _webViewReady = true;
                 TrailerFallback.Visibility = Visibility.Collapsed;
                 TrailerWebView.Visibility = Visibility.Visible;
+                ApplyTrailerSource();
             }
             catch (Exception)
             {

@@ -42,21 +42,22 @@
                                        Visibility="{Binding Title.SeasonsText, Converter={StaticResource StringNotEmptyToVisibility}}" />
                         </StackPanel>
                         <TextBlock Text="{Binding Title.GenresText}" Foreground="{StaticResource NdDim}" FontSize="13" Margin="0,2,0,0" />
-                        <Border HorizontalAlignment="Left" Margin="0,8,0,0" CornerRadius="10" Background="#CC451A1A" Padding="9,3"
+                        <Border HorizontalAlignment="Left" Margin="0,8,0,2" CornerRadius="10" Background="#CC451A1A" Padding="9,3"
                                 Visibility="{Binding Title.IsOnDisk, Converter={StaticResource InverseBoolToVisibility}}">
-                            <TextBlock Text="NOT IN YOUR LIBRARY — trailer &amp; details only" Foreground="{StaticResource NdAmber}"
+                            <TextBlock Text="NOT IN YOUR LIBRARY" Foreground="{StaticResource NdAmber}"
                                        FontFamily="Inter" FontSize="10" FontWeight="Bold" />
                         </Border>
-                        <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+                        <WrapPanel Orientation="Horizontal" Margin="0,10,0,0">
                             <Button Style="{StaticResource PrimaryButton}" Content="{Binding PlayButtonText}" Command="{Binding PlayMainCommand}"
                                     Visibility="{Binding Title.IsOnDisk, Converter={StaticResource BoolToVisibility}}" />
                             <Button Style="{StaticResource GhostButton}" Content="{Binding TrailerButtonText}" Command="{Binding ToggleTrailerCommand}" Margin="10,0,0,0" />
+                            <Button Style="{StaticResource GhostButton}" Content="{Binding WatchLaterButtonText}" Command="{Binding ToggleWatchLaterCommand}" Margin="10,0,0,0" />
                             <Button Style="{StaticResource GhostButton}" Content="Open folder" Command="{Binding OpenFolderCommand}" Margin="10,0,0,0"
                                     Visibility="{Binding Title.IsOnDisk, Converter={StaticResource BoolToVisibility}}" />
                             <Button Content="Find match…" Command="{Binding RematchCommand}" Margin="10,0,0,0"
                                     Background="Transparent" Foreground="{StaticResource NdAmber}" BorderThickness="0" Cursor="Hand" FontSize="13"
                                     Visibility="{Binding IsMatched, Converter={StaticResource InverseBoolToVisibility}}" />
-                        </StackPanel>
+                        </WrapPanel>
                     </StackPanel>
                 </Grid>
             </Grid>
@@ -68,7 +69,10 @@
                 <Border CornerRadius="6" Background="Black" Margin="0,20,0,0" Height="430"
                         Visibility="{Binding TrailerVisible, Converter={StaticResource BoolToVisibility}}">
                     <Grid>
-                        <wv2:WebView2 x:Name="TrailerWebView" Source="{Binding TrailerUri}" />
+                        <!-- Source is set imperatively in code-behind: binding it throws
+                             NotImplementedException when WPF deactivates the binding
+                             (value pushed as null) while this view unloads. -->
+                        <wv2:WebView2 x:Name="TrailerWebView" Source="about:blank" />
                         <StackPanel x:Name="TrailerFallback" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <TextBlock Text="Embedded trailer unavailable (WebView2 runtime missing?)." Foreground="White" FontSize="14" HorizontalAlignment="Center" />
                             <Button Content="Open trailer in browser" Command="{Binding OpenTrailerInBrowserCommand}"

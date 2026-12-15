@@ -84,6 +84,9 @@ namespace ShowStasher.Viewer.Services
             CREATE TABLE IF NOT EXISTS PlaybackHistory (
                 Id INTEGER PRIMARY KEY AUTOINCREMENT, FolderPath TEXT NOT NULL,
                 FilePath TEXT NOT NULL, PlayedAt TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS WatchLater (
+                Key TEXT PRIMARY KEY, FolderPath TEXT, TmdbId INTEGER, MediaType TEXT,
+                Title TEXT, Year INTEGER, Type TEXT, PosterUrl TEXT, AddedAt TEXT NOT NULL);
             ";
             cmd.ExecuteNonQuery();
         }
@@ -400,6 +403,91 @@ namespace ShowStasher.Viewer.Services
                 await command.ExecuteNonQueryAsync();
             }
             catch (Exception ex) { _log($"DB playback record failed: {ex.Message}", "WARN"); }
+        }
+
+        // ---------------- Watch Later ----------------
+        public async Task<List<WatchLaterItem>> GetWatchLaterAsync()
+        {
+            var results = new List<WatchLaterItem>();
+            try
+            {
+                using var connection = OpenConnection();
+                var command = connection.CreateCommand();
+                command.CommandText = @"
+                    SELECT Key, FolderPath, TmdbId, MediaType, Title, Year, Type, PosterUrl, AddedAt
+                    FROM WatchLater ORDER BY AddedAt DESC";
+                using var reader = await command.ExecuteReaderAsync();
+                while (await reader.ReadAsync())
+                {
+                    results.Add(new WatchLaterItem
+                    {
+                        Key = reader.IsDBNull(0) ? string.Empty : reader.GetString(0),
+                        FolderPath = reader.IsDBNull(1) ? string.Empty : reader.GetString(1),
+                        TmdbId = reader.IsDBNull(2) ? null : reader.GetInt32(2),
+                        MediaType = reader.IsDBNull(3) ? string.Empty : reader.GetString(3),
+                        Title = reader.IsDBNull(4) ? string.Empty : reader.GetString(4),
+                        Year = reader.IsDBNull(5) ? null : reader.GetInt32(5),
+                        Type = reader.IsDBNull(6) ? string.Empty : reader.GetString(6),
+                        PosterUrl = reader.IsDBNull(7) ? string.Empty : reader.GetString(7),
+                        AddedAt = reader.IsDBNull(8) || !DateTime.TryParse(reader.GetString(8), out var added) ? DateTime.MinValue : added,
+                    });
+                }
+            }
+            catch (Exception ex) { _log($"DB watch-later load failed: {ex.Message}", "WARN"); }
+            return results;
+        }
+
+        public async Task<bool> IsInWatchLaterAsync(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return false;
+            try
+            {
+                using var connection = OpenConnection();
+                var command = connection.CreateCommand();
+                command.CommandText = "SELECT COUNT(*) FROM WatchLater WHERE Key = @key";
+                command.Parameters.AddWithValue("@key", key);
+                var result = await command.ExecuteScalarAsync();
+                return Convert.ToInt32(result) > 0;
+            }
+            catch (Exception ex) { _log($"DB watch-later check failed: {ex.Message}", "WARN"); return false; }
+        }
+
+        public async Task AddWatchLaterAsync(WatchLaterItem item)
+        {
+            try
+            {
+                using var connection = OpenConnection();
+                var command = connection.CreateCommand();
+                command.CommandText = @"
+                    INSERT OR REPLACE INTO WatchLater
+                    (Key, FolderPath, TmdbId, MediaType, Title, Year, Type, PosterUrl, AddedAt)
+                    VALUES (@key, @folder, @tmdb, @mt, @title, @year, @type, @poster, @added)";
+                command.Parameters.AddWithValue("@key", item.Key);
+                command.Parameters.AddWithValue("@folder", string.IsNullOrEmpty(item.FolderPath) ? (object)DBNull.Value : item.FolderPath);
+                command.Parameters.AddWithValue("@tmdb", item.TmdbId ?? (object)DBNull.Value);
+                command.Parameters.AddWithValue("@mt", string.IsNullOrEmpty(item.MediaType) ? (object)DBNull.Value : item.MediaType);
+                command.Parameters.AddWithValue("@title", item.Title ?? (object)DBNull.Value);
+                command.Parameters.AddWithValue("@year", item.Year ?? (object)DBNull.Value);
+                command.Parameters.AddWithValue("@type", string.IsNullOrEmpty(item.Type) ? (object)DBNull.Value : item.Type);
+                command.Parameters.AddWithValue("@poster", string.IsNullOrEmpty(item.PosterUrl) ? (object)DBNull.Value : item.PosterUrl);
+                command.Parameters.AddWithValue("@added", (item.AddedAt == DateTime.MinValue ? DateTime.UtcNow : item.AddedAt).ToString("o"));
+                await command.ExecuteNonQueryAsync();
+            }
+            catch (Exception ex) { _log($"DB watch-later add failed: {ex.Message}", "WARN"); }
+        }
+
+        public async Task RemoveWatchLaterAsync(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return;
+            try
+            {
+                using var connection = OpenConnection();
+                var command = connection.CreateCommand();
+                command.CommandText = "DELETE FROM WatchLater WHERE Key = @key";
+                command.Parameters.AddWithValue("@key", key);
+                await command.ExecuteNonQueryAsync();
+            }
+            catch (Exception ex) { _log($"DB watch-later remove failed: {ex.Message}", "WARN"); }
         }
 
         public async Task<List<string>> GetContinueWatchingFoldersAsync(int take = 24)

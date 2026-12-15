@@ -11,7 +11,11 @@ namespace ShowStasher.Viewer.Services
     /// <summary>
     /// Downloads poster/backdrop/profile images once into
     /// %APPDATA%\ShowStasher\images and hands out decoded BitmapImages from disk.
-    /// Downloads are throttled (4 at a time) and de-duplicated by file existence.
+    /// Downloads are concurrency-limited (8 at a time) on a dedicated HTTP client
+    /// with no API throttle (image CDN != TMDb API) and de-duplicated by file existence.
+    /// Failure contract: poster getters return null on failure (caller shows the shared
+    /// placeholder WITHOUT marking the title's poster as loaded, so it retries later);
+    /// a cached file that fails to decode is deleted and re-downloaded once.
     /// </summary>
     public class PosterCacheService
     {
@@ -21,9 +25,13 @@ namespace ShowStasher.Viewer.Services
 
         private const string PlaceholderPackUri = "pack://application:,,,/ShowStasher.Viewer;component/Assets/Images/placeholder.png";
 
+        // One shared frozen placeholder for every title: decoding a fresh copy per
+        // title retained hundreds of full-size bitmaps (~memory pressure/crashes).
+        private static readonly Lazy<ImageSource?> SharedPlaceholder = new(CreatePlaceholder);
+
         private readonly ApiHttpClient _api;
         private readonly Action<string, string> _log;
-        private readonly SemaphoreSlim _gate = new(4, 4);
+        private readonly SemaphoreSlim _gate = new(8, 8);
 
         public PosterCacheService(ApiHttpClient api, Action<string, string> log)
         {
@@ -32,18 +40,17 @@ namespace ShowStasher.Viewer.Services
             Directory.CreateDirectory(ImagesFolder);
         }
 
-        public ImageSource? PlaceholderImage
+        public ImageSource? PlaceholderImage => SharedPlaceholder.Value;
+
+        private static ImageSource? CreatePlaceholder()
         {
-            get
+            try
             {
-                try
-                {
-                    var bmp = new BitmapImage(new Uri(PlaceholderPackUri));
-                    bmp.Freeze();
-                    return bmp;
-                }
-                catch { return null; }
+                var bmp = new BitmapImage(new Uri(PlaceholderPackUri));
+                bmp.Freeze();
+                return bmp;
             }
+            catch { return null; }
         }
 
         public string LocalPathForPoster(LibraryTitle title)
@@ -71,7 +78,16 @@ namespace ShowStasher.Viewer.Services
             if (string.IsNullOrWhiteSpace(title.PosterUrl)) return PlaceholderImage;
             string local = LocalPathForPoster(title);
             string? ok = await EnsureDownloadedAsync(title.PosterUrl, local);
-            return ok == null ? PlaceholderImage : LoadBitmap(ok, decodeWidth);
+            var bmp = ok == null ? null : LoadBitmap(ok, decodeWidth);
+            if (bmp == null && ok != null)
+            {
+                // Cached file exists but won't decode (truncated/corrupt from an
+                // interrupted earlier write): drop it and fetch a fresh copy once.
+                try { File.Delete(ok); } catch { }
+                ok = await EnsureDownloadedAsync(title.PosterUrl, local, force: true);
+                bmp = ok == null ? null : LoadBitmap(ok, decodeWidth);
+            }
+            return bmp; // null on failure: caller must not mark this URL as loaded
         }
 
         /// <summary>Poster for a bare TMDb candidate (trending-not-owned rail). Shares the file naming with library posters.</summary>
@@ -99,24 +115,34 @@ namespace ShowStasher.Viewer.Services
             return ok == null ? null : LoadBitmap(ok, decodeWidth);
         }
 
-        public async Task<string?> EnsureDownloadedAsync(string url, string localPath)
+        public async Task<string?> EnsureDownloadedAsync(string url, string localPath, bool force = false)
         {
             if (string.IsNullOrWhiteSpace(url)) return null;
             try
             {
-                if (File.Exists(localPath) && new FileInfo(localPath).Length > 0)
+                if (!force && File.Exists(localPath) && new FileInfo(localPath).Length > 0)
                     return localPath;
 
                 await _gate.WaitAsync();
                 try
                 {
-                    if (File.Exists(localPath) && new FileInfo(localPath).Length > 0)
+                    if (!force && File.Exists(localPath) && new FileInfo(localPath).Length > 0)
                         return localPath;
                     byte[] bytes = await _api.GetByteArrayAsync(url);
                     if (bytes == null || bytes.Length == 0) return null;
                     string tmp = localPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
                     await File.WriteAllBytesAsync(tmp, bytes);
-                    File.Move(tmp, localPath, overwrite: true);
+                    try
+                    {
+                        File.Move(tmp, localPath, overwrite: true);
+                    }
+                    catch (IOException) when (File.Exists(localPath) && new FileInfo(localPath).Length > 0)
+                    {
+                        // Destination momentarily locked by a concurrent decode:
+                        // the existing cached copy is fine to use.
+                        try { File.Delete(tmp); } catch { }
+                        return localPath;
+                    }
                     return localPath;
                 }
                 finally { _gate.Release(); }

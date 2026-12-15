@@ -138,6 +138,14 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
             var dispatcher = System.Windows.Application.Current?.Dispatcher;
             Action rebuild = () =>
             {
+                // Release decoded posters for cards leaving the grid so paging
+                // through the whole library doesn't retain every bitmap forever.
+                // (They reload on demand when shown again.)
+                var keep = new System.Collections.Generic.HashSet<LibraryTitle>(_filtered.Take(PageSize));
+                foreach (var old in Items)
+                {
+                    if (!keep.Contains(old)) old.PosterImage = null;
+                }
                 Items.Clear();
                 AppendNextPageInternal();
                 UpdateStatus();

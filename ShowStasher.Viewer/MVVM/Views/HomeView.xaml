@@ -37,6 +37,11 @@
                     <ListBox Style="{StaticResource PosterRail}" ItemsSource="{Binding ContinueWatching}" Margin="44,0,0,0" />
                 </StackPanel>
 
+                <StackPanel Visibility="{Binding HasWatchLaterRow, Converter={StaticResource BoolToVisibility}}">
+                    <TextBlock Style="{StaticResource SectionTitle}" Text="Watch Later" Margin="48,20,0,4" />
+                    <ListBox Style="{StaticResource PosterRail}" ItemsSource="{Binding WatchLaterRow}" Margin="44,0,0,0" />
+                </StackPanel>
+
                 <StackPanel Visibility="{Binding HasTrending, Converter={StaticResource BoolToVisibility}}">
                     <TextBlock Style="{StaticResource SectionTitle}" Text="Trending in your library" Margin="48,20,0,4" />
                     <TextBlock Style="{StaticResource DimText}" FontSize="12" Margin="48,0,0,4"

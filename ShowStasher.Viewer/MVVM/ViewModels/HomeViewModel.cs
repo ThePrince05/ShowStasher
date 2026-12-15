@@ -48,6 +48,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
 
         public ObservableCollection<LibraryTitle> Trending { get; } = new();
         public ObservableCollection<TrendingCandidateItem> TrendingNotOwned { get; } = new();
+        public ObservableCollection<LibraryTitle> WatchLaterRow { get; } = new();
         public ObservableCollection<LibraryTitle> ForYou { get; } = new();
         public ObservableCollection<LibraryTitle> RecentlyAdded { get; } = new();
         public ObservableCollection<LibraryTitle> ContinueWatching { get; } = new();
@@ -57,6 +58,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         public bool HasHero => Hero != null;
         public bool HasTrending => Trending.Count > 0;
         public bool HasTrendingNotOwned => TrendingNotOwned.Count > 0;
+        public bool HasWatchLaterRow => WatchLaterRow.Count > 0;
         public bool HasForYou => ForYou.Count > 0;
         public bool HasRecentlyAdded => RecentlyAdded.Count > 0;
         public bool HasContinueWatching => ContinueWatching.Count > 0;
@@ -142,6 +144,16 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                 });
                 _owner.RequestPosters(ContinueWatching);
 
+                // Watch Later preview row
+                var wlEntries = await _owner.Db.GetWatchLaterAsync();
+                var wlResolved = WatchLaterResolver.Resolve(wlEntries, library);
+                await Application.Current.Dispatcher.InvokeAsync(() =>
+                {
+                    Replace(WatchLaterRow, wlResolved.Select(r => r.Title).Take(18).ToList());
+                    OnPropertyChanged(nameof(HasWatchLaterRow));
+                });
+                _owner.RequestPosters(wlResolved.Select(r => r.Title).ToList());
+
                 // Hero: first trending title that has (or can get) a backdrop.
                 LibraryTitle? hero = null;
                 foreach (var candidate in trending)
@@ -209,6 +221,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         {
             OnPropertyChanged(nameof(HasTrending));
             OnPropertyChanged(nameof(HasTrendingNotOwned));
+            OnPropertyChanged(nameof(HasWatchLaterRow));
             OnPropertyChanged(nameof(HasForYou));
             OnPropertyChanged(nameof(HasRecentlyAdded));
             OnPropertyChanged(nameof(HasTopMovies));

@@ -40,6 +40,7 @@ ShowStasher.Viewer/
   App.xaml(.cs)                 StartupUri=MainWindow; dark Netflix resources only
   SCHEMA.md                     copy of this file (keep in sync)
   Models/
+    WatchLaterItem.cs           Watch Later entry + key scheme + resolver to titles
     ParsedMediaInfo.cs          verbatim copy of organiser model (parser input/output)
     LibraryTitle.cs             one on-disk title (movie folder or series folder) + metadata
     CastMember.cs               name / character / profile-image URL
@@ -81,7 +82,9 @@ ShowStasher.Viewer/
                                 Recommended / Recently added / Continue watching / Top rated)
     BrowseViewModel.cs          filter (type/genre/search/sort) + paging (96/page)
     DetailViewModel.cs          selected title: backdrop, synopsis, cast, trailer key,
-                                seasons/episodes, "More like this" (owned only), Play
+                                seasons/episodes, "More like this" (owned only), Play,
+                                Watch Later toggle
+    WatchLaterViewModel.cs      Watch Later page (resolved via WatchLaterResolver)
   MVVM/Views/
     MainWindow.xaml(.cs)        top bar (logo SEARCH nav Settings) + ContentControl
     HomeView.xaml               hero banner + horizontal poster rails
@@ -132,6 +135,8 @@ DetailCache(TmdbId INT, MediaType TEXT, Json TEXT, FetchedAt TEXT, PK(TmdbId,Med
 LibraryIndex(FolderPath PK, RootPath, LookupKey, Type, Title, Year, ScannedAt)
   -- last folder scan; lets the app paint instantly, then a background rescan refreshes.
 PlaybackHistory(Id PK, FolderPath, FilePath, PlayedAt)  -- drives "Continue watching"
+WatchLater(Key PK, FolderPath, TmdbId, MediaType, Title, Year, Type, PosterUrl, AddedAt)
+  -- Key is "path:<folder>" for library titles, "tmdb:<movie|tv>:<id>" for candidates
 ```
 
 Viewer `Settings` keys: `ViewerMoviesPath` (default `E:\Movies`),
@@ -184,7 +189,21 @@ placeholder (`Assets/Images/placeholder.png`) until then.
 - Browse grid is **paged** (96 cards/page, "Load more") — the library is ~2,400 titles;
   a virtualised WrapPanel over all of them decodes too many posters at once.
 - Poster `BitmapImage` uses `DecodePixelWidth=200`, `CacheOption=OnLoad`, loaded from the
-  local image cache; downloads happen only for displayed cards (throttled).
+  local image cache; downloads happen only for displayed cards on a dedicated,
+  unthrottled image HTTP client (the TMDb API throttle must not gate image CDN calls).
+  `LibraryTitle.PosterLoadedUrl` tracks the URL the current bitmap was decoded from:
+  a failed download shows the shared placeholder WITHOUT marking the URL loaded, so
+  the next request (page rebuild, enrichment finishing, navigating back) retries;
+  a cached file that fails to decode is deleted and re-fetched once. The placeholder
+  is a single shared frozen bitmap — never decode a copy per title.
+- **Crash hardening:** `App` installs Dispatcher/AppDomain/UnobservedTask handlers that
+  log to `%APPDATA%\ShowStasher\viewer-errors.log` (and mark handled) so background
+  faults don't kill the app; check that log first when a user reports a crash.
+  Known gotcha fixed here: **never bind `WebView2.Source`** — WPF binding deactivation
+  pushes null into it on unload and WebView2 throws `NotImplementedException`
+  mid-layout (the old "random crash when leaving a detail page"). The VM exposes a
+  non-null `about:blank`-default `TrailerUri`; `DetailView` code-behind applies it
+  imperatively once CoreWebView2 is ready (single shared init task).
 - Trailer: `Microsoft.Web.WebView2` navigated to
   `https://www.youtube.com/embed/{key}?autoplay=1&rel=0` when expanded, `about:blank`
   when collapsed. If WebView2 runtime init fails, fall back to opening YouTube in browser.
@@ -216,6 +235,14 @@ placeholder (`Assets/Images/placeholder.png`) until then.
       your library" rail (`GetTrendingSplitAsync`); verified live: of 40 trending titles,
       4 owned / 35 not-owned, and a not-owned card opens a metadata-only detail page
       (e.g. *Avengers: Doomsday* — banner shown, Play/Open-folder/episodes hidden).
+- [x] Watch Later: detail-page toggle (library + candidate titles), Watch Later page
+      with remove buttons, Home preview rail, `WatchLater` DB table. Poster reliability
+      rework (retry-on-failure via `PosterLoadedUrl`, shared placeholder, separate
+      unthrottled image client, corrupt-cache self-heal, image release on page/detail
+      change) and crash hardening (global handlers → `viewer-errors.log`; removed the
+      WebView2.Source binding whose null-push on unload crashed/corrupted layout when
+      leaving a detail page — the "random crash"). Verified live end-to-end (add via
+      detail → listed on Watch Later page → clean exit, empty error log).
 - [ ] First-run enrichment of ~1,500 titles is gradual by design (progress in status bar);
       posters appear as each title is matched/downloaded. Leave the app open a few
       minutes on first run to warm the cache, or just use it — it resumes every launch.
