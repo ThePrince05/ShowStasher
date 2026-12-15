@@ -143,6 +143,9 @@ Viewer tables (new):
 ```sql
 DetailCache(TmdbId INT, MediaType TEXT, Json TEXT, FetchedAt TEXT, PK(TmdbId,MediaType))
   -- TmdbDetail serialised with Newtonsoft; TTL 30 days; poster/backdrop URLs inside.
+  -- Schema v2 rows also carry OriginalLanguage/OriginCountries/Keywords/VoteCount/
+  -- Popularity; v1 rows are refetched in the background (startup may load them
+  -- with allowStaleSchema:true so genres/posters paint instantly).
 LibraryIndex(FolderPath PK, RootPath, LookupKey, Type, Title, Year, ScannedAt)
   -- last folder scan; lets the app paint instantly, then a background rescan refreshes.
 PlaybackHistory(Id PK, FolderPath, FilePath, PlayedAt)  -- drives "Continue watching"
@@ -173,7 +176,11 @@ placeholder (`Assets/Images/placeholder.png`) until then.
 4. **Recommendations invariant**: `RecommendationService` intersects every TMDb similar /
    recommendations result with the on-disk index (TmdbId → normalised title → title+year,
    type-strict) — "Recommended for you" and "More like this" only ever contain owned
-   titles. Trending is the one exception: `GetTrendingSplitAsync` splits a single
+   titles. "For you" seeds are now top-rated overall **plus** top-rated titles from the
+   user's two most frequent primary genres (capped at 10). "More like this" layers
+   TMDb recommendations → keyword neighbours → shared-cast neighbours (owned, same
+   media type, ≤18). Home also has genre-affinity rails ("Because you like X") for
+   the top-3 primary genres with ≥8 rated titles. Trending is the one exception: `GetTrendingSplitAsync` splits a single
    trending fetch into the owned rail **and** a separate "Trending — not in your
    library" discovery rail (`FilterNotOwned`). Not-owned cards (dimmed, "NOT ON DISK"
    badge) open an ephemeral `LibraryTitle` with `IsOnDisk=false`: full detail fetch
@@ -202,7 +209,14 @@ placeholder (`Assets/Images/placeholder.png`) until then.
   matching aliases TMDb's split vocabulary (`BrowseViewModel.GenreMatches`): movies use
   "Fantasy"/"Science Fiction", series use combined "Sci-Fi & Fantasy" — each matches
   the other direction. `RefreshGenres` reapplies filters after enrichment so newly
-  matched titles appear under the active genre without re-touching it.
+  matched titles appear under the active genre without re-touching it. Further
+  filters: minimum rating (50/60/70/80%+), decade (`YearMatches`), original language
+  (distinct `LanguageName` values from TMDb `original_language`), sort by Popularity,
+  and **Anime only** (`LibraryTitle.IsAnime` = Animation genre + Japanese
+  language/origin country — western animation excluded). Enrichment starts right
+  after the instant index paint (not after the rescan), refreshes filter options
+  every 50 titles, and applies results to the *current* post-scan title objects
+  (`CurrentFor` by folder path) so filters fill in live during the first run.
 - Mouse wheel over a horizontal rail (Home/Detail) is redirected to the page
   scroller (`PreviewMouseWheel` in HomeView/DetailView code-behind) — otherwise the
   rail's internal ScrollViewer swallows ticks and the page won't scroll. Rails use
@@ -257,6 +271,14 @@ placeholder (`Assets/Images/placeholder.png`) until then.
       launches from the shortcut with the correct icon (shell-icon extraction at
       16px/32px). Win11 taskbar pin itself needs the one-time right-click on the
       running app's taskbar icon (no programmatic verb exists).
+- [x] Expanded filters (rating / decade / language / Anime-only / Popular sort),
+      TMDb detail schema v2 (language, origin countries, keywords, vote count,
+      popularity) with background backfill, expanded recommendations (genre-seeded
+      "For you", keyword+cast "More like this", Home "Because you like X" rails).
+      Live-verified: Fantasy series filter = 168 titles; Anime-only = 131 series.
+      Gotcha: `TmdbDetail.SchemaVersion` must NOT have an initializer (=2) —
+      Newtonsoft runs initializers on deserialize, making v1 rows look current
+      and silently blocking the backfill.
 - [x] Wheel-over-rail page scrolling (Home/Detail), thin horizontal rail scrollbar,
       genre alias matching (Fantasy now includes "Sci-Fi & Fantasy" series — 168 live),
       and trailers opening in the default browser (WebView2 removed entirely).

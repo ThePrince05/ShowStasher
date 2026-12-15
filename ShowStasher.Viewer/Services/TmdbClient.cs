@@ -95,8 +95,8 @@ namespace ShowStasher.Viewer.Services
             if (!HasApiKey || tmdbId <= 0) return null;
             string type = mediaType == "tv" ? "tv" : "movie";
             string append = type == "movie"
-                ? "videos,credits,similar,recommendations,release_dates"
-                : "videos,credits,similar,recommendations,content_ratings";
+                ? "videos,credits,similar,recommendations,release_dates,keywords"
+                : "videos,credits,similar,recommendations,content_ratings,keywords";
 
             try
             {
@@ -123,6 +123,14 @@ namespace ShowStasher.Viewer.Services
                     Recommendations = MergeCandidates(
                         obj["similar"]?["results"] as JArray,
                         obj["recommendations"]?["results"] as JArray, type),
+                    SchemaVersion = 2,
+                    OriginalLanguage = obj["original_language"]?.ToString() ?? string.Empty,
+                    OriginCountries = (obj["origin_country"] as JArray)?
+                        .Select(c => c.ToString()).Where(s => !string.IsNullOrWhiteSpace(s)).ToList()
+                        ?? new List<string>(),
+                    Keywords = ParseKeywords(obj["keywords"] as JObject),
+                    VoteCount = obj["vote_count"]?.ToObject<int?>(),
+                    Popularity = obj["popularity"]?.ToObject<double?>(),
                 };
 
                 if (type == "movie")
@@ -245,6 +253,17 @@ namespace ShowStasher.Viewer.Services
 
         private static bool IsVideoType(JToken v, string type) =>
             string.Equals(v["type"]?.ToString(), type, StringComparison.OrdinalIgnoreCase);
+
+        private static List<string> ParseKeywords(JObject? keywordsObj)
+        {
+            // Movies return {"keywords": [...]}, TV returns {"results": [...]}.
+            var arr = keywordsObj?["results"] as JArray ?? keywordsObj?["keywords"] as JArray;
+            if (arr == null) return new List<string>();
+            return arr.Take(15)
+                .Select(k => k["name"]?.ToString() ?? string.Empty)
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .ToList();
+        }
 
         private static List<CastMember> ParseCast(JArray? cast)
         {

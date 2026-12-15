@@ -66,6 +66,60 @@ namespace ShowStasher.Viewer.Models
         public List<string> Genres { get; set; } = new();
         public List<CastMember> Cast { get; set; } = new();
 
+        // --- categorisation metadata from TMDb detail (schema v2) ---
+        public string OriginalLanguage { get; set; } = string.Empty;
+        public List<string> OriginCountries { get; set; } = new();
+        public List<string> Keywords { get; set; } = new();
+        public int? VoteCount { get; set; }
+        public double? Popularity { get; set; }
+
+        public string LanguageName => LanguageNameForCode(OriginalLanguage);
+
+        /// <summary>Anime = Animation genre + Japanese language/origin (western animation excluded).</summary>
+        public bool IsAnime => ComputeIsAnime(Genres, OriginalLanguage, OriginCountries);
+
+        public static bool ComputeIsAnime(IEnumerable<string>? genres, string? originalLanguage, IEnumerable<string>? originCountries)
+        {
+            if (genres == null) return false;
+            bool isAnimation = genres.Any(g => string.Equals(g, "Animation", StringComparison.OrdinalIgnoreCase));
+            if (!isAnimation) return false;
+            if (string.Equals(originalLanguage, "ja", StringComparison.OrdinalIgnoreCase)) return true;
+            if (originCountries != null &&
+                originCountries.Any(c => string.Equals(c, "JP", StringComparison.OrdinalIgnoreCase)))
+                return true;
+            return false;
+        }
+
+        public static string LanguageNameForCode(string? code)
+        {
+            if (string.IsNullOrWhiteSpace(code)) return string.Empty;
+            return code.ToLowerInvariant() switch
+            {
+                "en" => "English",
+                "ja" => "Japanese",
+                "ko" => "Korean",
+                "zh" => "Chinese",
+                "cn" => "Chinese",
+                "es" => "Spanish",
+                "fr" => "French",
+                "de" => "German",
+                "hi" => "Hindi",
+                "pt" => "Portuguese",
+                "it" => "Italian",
+                "ru" => "Russian",
+                "ar" => "Arabic",
+                "tr" => "Turkish",
+                "th" => "Thai",
+                "vi" => "Vietnamese",
+                "id" => "Indonesian",
+                "nl" => "Dutch",
+                "sv" => "Swedish",
+                "pl" => "Polish",
+                "he" => "Hebrew",
+                _ => code.ToUpperInvariant(),
+            };
+        }
+
         /// <summary>TMDb media type: "movie" or "tv".</summary>
         public string TmdbMediaType => Type == "Series" ? "tv" : "movie";
 
@@ -117,6 +171,8 @@ namespace ShowStasher.Viewer.Models
             OnPropertyChanged(nameof(RuntimeText));
             OnPropertyChanged(nameof(GenresText));
             OnPropertyChanged(nameof(CastText));
+            OnPropertyChanged(nameof(LanguageName));
+            OnPropertyChanged(nameof(IsAnime));
         }
 
         public void ApplyDetail(TmdbDetail detail)
@@ -133,6 +189,11 @@ namespace ShowStasher.Viewer.Models
             Pg = detail.Pg ?? string.Empty;
             Genres = detail.Genres ?? new List<string>();
             Cast = detail.Cast ?? new List<CastMember>();
+            if (!string.IsNullOrWhiteSpace(detail.OriginalLanguage)) OriginalLanguage = detail.OriginalLanguage;
+            if (detail.OriginCountries != null && detail.OriginCountries.Count > 0) OriginCountries = detail.OriginCountries;
+            if (detail.Keywords != null) Keywords = detail.Keywords;
+            VoteCount = detail.VoteCount ?? VoteCount;
+            Popularity = detail.Popularity ?? Popularity;
             TrailerYouTubeKey = detail.TrailerYouTubeKey ?? string.Empty;
             RuntimeMinutes = detail.RuntimeMinutes;
             NumberOfSeasons = detail.NumberOfSeasons;

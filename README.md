@@ -25,8 +25,10 @@ library — by default `E:\Movies` and `E:\TV Series` on the drive labelled **�
 code and the shared `%APPDATA%\ShowStasher\Database.db` cache (including your TMDb key).
 
 - Netflix-style streaming cards in ShowStasher's own dark-mode design: hero banner,
-  poster rails (Trending, Recommended, Top rated, Recently added, Continue watching)
-  and a filterable Movies / TV Series card grid
+  poster rails (Trending, Recommended, “Because you like…”, Top rated, Recently
+  added, Continue watching) and a filterable Movies / TV Series card grid (genre —
+  with TMDb’s Fantasy/Sci-Fi-&-Fantasy split aliased — plus minimum rating, decade,
+  original language, Anime-only, and sort by title/year/rating/popularity/recent)
 - Detail page per title: backdrop, synopsis, genres, rating, cast, embedded YouTube
   trailer (opens in your default browser), season/episode list with TMDb episode titles, “More like this”
 - Play opens the file in your default player (e.g. VLC); the Viewer never moves files

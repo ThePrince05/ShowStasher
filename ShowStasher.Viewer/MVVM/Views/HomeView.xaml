@@ -65,6 +65,19 @@
                     <ListBox Style="{StaticResource PosterRail}" ItemsSource="{Binding ForYou}" Margin="44,0,0,0" />
                 </StackPanel>
 
+                <StackPanel Visibility="{Binding HasGenreRails, Converter={StaticResource BoolToVisibility}}">
+                    <ItemsControl ItemsSource="{Binding GenreRails}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Visibility="{Binding HasItems, Converter={StaticResource BoolToVisibility}}">
+                                    <TextBlock Style="{StaticResource SectionTitle}" Text="{Binding Title}" Margin="48,20,0,4" />
+                                    <ListBox Style="{StaticResource PosterRail}" ItemsSource="{Binding Items}" Margin="44,0,0,0" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+
                 <StackPanel Visibility="{Binding HasTopMovies, Converter={StaticResource BoolToVisibility}}">
                     <TextBlock Style="{StaticResource SectionTitle}" Text="Top rated movies" Margin="48,20,0,4" />
                     <ListBox Style="{StaticResource PosterRail}" ItemsSource="{Binding TopMovies}" Margin="44,0,0,0" />

@@ -37,6 +37,14 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         }
     }
 
+    /// <summary>One "Because you like X" rail on Home.</summary>
+    public partial class GenreRailViewModel : ObservableObject
+    {
+        [ObservableProperty] private string _title = string.Empty;
+        public ObservableCollection<LibraryTitle> Items { get; } = new();
+        public bool HasItems => Items.Count > 0;
+    }
+
     public partial class HomeViewModel : ObservableObject
     {
         private readonly MainViewModel _owner;
@@ -49,6 +57,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         public ObservableCollection<LibraryTitle> Trending { get; } = new();
         public ObservableCollection<TrendingCandidateItem> TrendingNotOwned { get; } = new();
         public ObservableCollection<LibraryTitle> WatchLaterRow { get; } = new();
+        public ObservableCollection<GenreRailViewModel> GenreRails { get; } = new();
         public ObservableCollection<LibraryTitle> ForYou { get; } = new();
         public ObservableCollection<LibraryTitle> RecentlyAdded { get; } = new();
         public ObservableCollection<LibraryTitle> ContinueWatching { get; } = new();
@@ -59,6 +68,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         public bool HasTrending => Trending.Count > 0;
         public bool HasTrendingNotOwned => TrendingNotOwned.Count > 0;
         public bool HasWatchLaterRow => WatchLaterRow.Count > 0;
+        public bool HasGenreRails => GenreRails.Count > 0;
         public bool HasForYou => ForYou.Count > 0;
         public bool HasRecentlyAdded => RecentlyAdded.Count > 0;
         public bool HasContinueWatching => ContinueWatching.Count > 0;
@@ -122,10 +132,29 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                         .OrderByDescending(t => t.Rating!.Value).Take(18).ToList());
                     Replace(TopSeries, library.Where(t => t.Type == "Series" && t.Rating.HasValue)
                         .OrderByDescending(t => t.Rating!.Value).Take(18).ToList());
+
+                    // Genre-affinity rails: top primary genres in the rated library.
+                    GenreRails.Clear();
+                    var genreGroups = library
+                        .Where(t => t.TmdbId.HasValue && t.Rating.HasValue && t.Genres.Count > 0)
+                        .GroupBy(t => t.Genres[0], StringComparer.OrdinalIgnoreCase)
+                        .Where(g => g.Count() >= 8)
+                        .OrderByDescending(g => g.Count())
+                        .ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
+                        .Take(3);
+                    foreach (var group in genreGroups)
+                    {
+                        var rail = new GenreRailViewModel { Title = $"Because you like {group.Key}" };
+                        foreach (var t in group.OrderByDescending(x => x.Rating!.Value).Take(18))
+                            rail.Items.Add(t);
+                        if (rail.HasItems) GenreRails.Add(rail);
+                    }
+
                     NotifyRowVisibility();
                 });
 
                 _owner.RequestPosters(Trending.Concat(ForYou).Concat(TopMovies).Concat(TopSeries).Concat(RecentlyAdded));
+                _owner.RequestPosters(GenreRails.SelectMany(r => r.Items).ToList());
                 foreach (var item in TrendingNotOwned.ToList())
                     _ = LoadCandidatePosterAsync(item);
 
@@ -222,6 +251,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
             OnPropertyChanged(nameof(HasTrending));
             OnPropertyChanged(nameof(HasTrendingNotOwned));
             OnPropertyChanged(nameof(HasWatchLaterRow));
+            OnPropertyChanged(nameof(HasGenreRails));
             OnPropertyChanged(nameof(HasForYou));
             OnPropertyChanged(nameof(HasRecentlyAdded));
             OnPropertyChanged(nameof(HasTopMovies));

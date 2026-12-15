@@ -21,6 +21,18 @@ namespace ShowStasher.Viewer.Models
         public string? TrailerYouTubeKey { get; set; }
         public List<CastMember> Cast { get; set; } = new();
 
+        // --- categorisation fields (schema v2; older DetailCache rows lack them
+        //     and are treated as stale by ViewerDbService, forcing one refetch).
+        //     NOTE: no initializer here - Newtonsoft runs initializers during
+        //     deserialization, which made v1 rows look like v2 and blocked the
+        //     backfill. TmdbClient stamps SchemaVersion=2 on fresh fetches. ---
+        public int SchemaVersion { get; set; }
+        public string OriginalLanguage { get; set; } = string.Empty;
+        public List<string> OriginCountries { get; set; } = new();
+        public List<string> Keywords { get; set; } = new();
+        public int? VoteCount { get; set; }
+        public double? Popularity { get; set; }
+
         /// <summary>Similar + recommended TMDb ids/titles (NOT filtered to owned yet).</summary>
         public List<TmdbCandidate> Recommendations { get; set; } = new();
 

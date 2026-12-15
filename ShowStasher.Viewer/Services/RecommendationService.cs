@@ -160,11 +160,40 @@ namespace ShowStasher.Viewer.Services
         /// </summary>
         public async Task<List<LibraryTitle>> GetRecommendedForYouAsync(IReadOnlyList<LibraryTitle> library, CancellationToken ct = default)
         {
-            var seeds = library
+            var rated = library
                 .Where(t => t.TmdbId.HasValue && t.Rating.HasValue)
                 .OrderByDescending(t => t.Rating!.Value)
-                .Take(6)
                 .ToList();
+
+            // Seeds: overall top-rated titles PLUS the top-rated titles from the
+            // user's most-watched genres, so niche tastes (e.g. anime) contribute
+            // recommendations instead of being drowned out by global top-rated.
+            var seeds = new List<LibraryTitle>();
+            var seedFolderSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            void AddSeed(LibraryTitle t)
+            {
+                if (seedFolderSet.Add(t.FolderPath)) seeds.Add(t);
+            }
+            foreach (var t in rated.Take(6)) AddSeed(t);
+
+            var topGenres = rated
+                .Where(t => t.Genres.Count > 0)
+                .GroupBy(t => t.Genres[0], StringComparer.OrdinalIgnoreCase)
+                .OrderByDescending(g => g.Count())
+                .ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
+                .Take(2)
+                .Select(g => g.Key)
+                .ToList();
+            foreach (string genre in topGenres)
+            {
+                foreach (var t in rated.Where(t => t.Genres.Count > 0 &&
+                    string.Equals(t.Genres[0], genre, StringComparison.OrdinalIgnoreCase)).Take(3))
+                {
+                    AddSeed(t);
+                    if (seeds.Count >= 10) break;
+                }
+                if (seeds.Count >= 10) break;
+            }
 
             var scores = new Dictionary<string, (LibraryTitle Title, double Score)>(StringComparer.OrdinalIgnoreCase);
             var index = LibraryIndex.Build(library);
@@ -195,11 +224,78 @@ namespace ShowStasher.Viewer.Services
                 .ToList();
         }
 
-        /// <summary>"More like this" on the detail page — owned titles only.</summary>
+        /// <summary>
+        /// "More like this" on the detail page — owned titles only, layered:
+        /// 1) TMDb similar/recommendations, 2) owned titles sharing keywords with
+        /// this title, 3) owned titles sharing a cast member. Capped at 18.
+        /// </summary>
         public async Task<List<LibraryTitle>> GetMoreLikeThisAsync(LibraryTitle title, TmdbDetail detail, IReadOnlyList<LibraryTitle> library, CancellationToken ct = default)
         {
             _ = ct;
-            return FilterOwned(detail.Recommendations, library, excludeFolder: title.FolderPath).Take(18).ToList();
+            const int MaxResults = 18;
+            var results = FilterOwned(detail.Recommendations, library, excludeFolder: title.FolderPath)
+                .Take(12)
+                .ToList();
+            var seen = new HashSet<string>(
+                results.Select(r => r.FolderPath).Concat(new[] { title.FolderPath }),
+                StringComparer.OrdinalIgnoreCase);
+
+            bool TryAdd(LibraryTitle candidate)
+            {
+                if (results.Count >= MaxResults) return false;
+                if (!seen.Add(candidate.FolderPath)) return false;
+                results.Add(candidate);
+                return true;
+            }
+
+            bool SameType(LibraryTitle t) =>
+                string.Equals(t.TmdbMediaType, title.TmdbMediaType, StringComparison.OrdinalIgnoreCase);
+
+            // 2) Keyword neighbours (same media type, most shared keywords first).
+            if (detail.Keywords != null && detail.Keywords.Count > 0)
+            {
+                var keywordSet = new HashSet<string>(detail.Keywords, StringComparer.OrdinalIgnoreCase);
+                var keywordMatches = library
+                    .Where(t => SameType(t) && !string.Equals(t.FolderPath, title.FolderPath, StringComparison.OrdinalIgnoreCase))
+                    .Select(t => (Title: t, Shared: t.Keywords.Count(k => keywordSet.Contains(k))))
+                    .Where(x => x.Shared > 0)
+                    .OrderByDescending(x => x.Shared)
+                    .ThenByDescending(x => x.Title.Rating ?? 0)
+                    .Select(x => x.Title);
+                foreach (var match in keywordMatches)
+                {
+                    if (!TryAdd(match)) break;
+                }
+            }
+
+            // 3) Cast neighbours (legacy cache cast strings may carry "(Character)").
+            if (detail.Cast != null && detail.Cast.Count > 0)
+            {
+                var castNames = new HashSet<string>(
+                    detail.Cast.Select(c => NormalizePersonName(c.Name)).Where(n => n.Length > 0),
+                    StringComparer.OrdinalIgnoreCase);
+                if (castNames.Count > 0)
+                {
+                    var castMatches = library
+                        .Where(t => SameType(t) && !string.Equals(t.FolderPath, title.FolderPath, StringComparison.OrdinalIgnoreCase))
+                        .Where(t => t.Cast.Any(c => castNames.Contains(NormalizePersonName(c.Name))))
+                        .OrderByDescending(t => t.Rating ?? 0);
+                    foreach (var match in castMatches)
+                    {
+                        if (!TryAdd(match)) break;
+                    }
+                }
+            }
+
+            return results;
+        }
+
+        /// <summary>"Keanu Reeves (John Wick)" -> "keanu reeves" for cast matching.</summary>
+        public static string NormalizePersonName(string? name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return string.Empty;
+            string cleaned = System.Text.RegularExpressions.Regex.Replace(name, @"\s*\([^)]*\)\s*$", "").Trim();
+            return cleaned.ToLowerInvariant();
         }
 
         public async Task<TmdbDetail?> GetDetailCachedOrFetchAsync(string mediaType, int tmdbId, CancellationToken ct = default)

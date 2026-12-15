@@ -279,7 +279,7 @@ namespace ShowStasher.Viewer.Services
         }
 
         // ---------------- DetailCache ----------------
-        public async Task<TmdbDetail?> GetDetailCacheAsync(int tmdbId, string mediaType)
+        public async Task<TmdbDetail?> GetDetailCacheAsync(int tmdbId, string mediaType, bool allowStaleSchema = false)
         {
             try
             {
@@ -293,7 +293,14 @@ namespace ShowStasher.Viewer.Services
                 string fetched = reader.GetString(1);
                 if (DateTime.TryParse(fetched, out var when) && DateTime.UtcNow - when.ToUniversalTime() > DetailCacheTtl)
                     return null;
-                return JsonConvert.DeserializeObject<TmdbDetail>(reader.GetString(0));
+                var detail = JsonConvert.DeserializeObject<TmdbDetail>(reader.GetString(0));
+                // Schema v1 rows lack language/countries/keywords (anime + language
+                // filtering needs them): treat as stale and refetch once - unless
+                // the caller explicitly allows stale rows for instant startup paint
+                // (genres/poster still apply; background enrichment upgrades them).
+                if (detail != null && detail.SchemaVersion < 2 && !allowStaleSchema)
+                    return null;
+                return detail;
             }
             catch (Exception ex) { _log($"DB detail cache read failed: {ex.Message}", "WARN"); return null; }
         }

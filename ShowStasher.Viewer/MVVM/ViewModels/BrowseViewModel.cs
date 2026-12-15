@@ -20,13 +20,20 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         [ObservableProperty] private string _typeFilter = "All";
         [ObservableProperty] private string _sortMode = "Title";
         [ObservableProperty] private string _genreFilter = "All";
+        [ObservableProperty] private string _ratingFilter = "Any rating";
+        [ObservableProperty] private string _yearFilter = "Any year";
+        [ObservableProperty] private string _languageFilter = "All";
+        [ObservableProperty] private bool _animeOnly;
         [ObservableProperty] private bool _onlyMatched;
         [ObservableProperty] private string _statusLine = string.Empty;
 
         public ObservableCollection<LibraryTitle> Items { get; } = new();
         public ObservableCollection<string> GenresAvailable { get; } = new() { "All" };
+        public ObservableCollection<string> LanguagesAvailable { get; } = new() { "All" };
         public IReadOnlyList<string> TypeFilters { get; } = new[] { "All", "Movie", "Series" };
-        public IReadOnlyList<string> SortModes { get; } = new[] { "Title", "Year", "Rating", "Recent" };
+        public IReadOnlyList<string> SortModes { get; } = new[] { "Title", "Year", "Rating", "Popular", "Recent" };
+        public IReadOnlyList<string> RatingFilters { get; } = new[] { "Any rating", "80% +", "70% +", "60% +", "50% +" };
+        public IReadOnlyList<string> YearFilters { get; } = new[] { "Any year", "2020s", "2010s", "2000s", "1990s", "1980s", "Before 1980" };
 
         public bool HasMore => Items.Count < _filtered.Count;
         public string Heading => TypeFilter switch
@@ -51,6 +58,10 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
             SearchText = string.Empty;
             TypeFilter = "All";
             GenreFilter = "All";
+            RatingFilter = "Any rating";
+            YearFilter = "Any year";
+            LanguageFilter = "All";
+            AnimeOnly = false;
             SortMode = "Title";
             OnlyMatched = false;
             _owner.SearchText = string.Empty;
@@ -79,7 +90,33 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
 
         partial void OnSortModeChanged(string value) { if (!_applyingProgrammatic) ApplyFilters(); }
         partial void OnGenreFilterChanged(string value) { if (!_applyingProgrammatic) ApplyFilters(); }
+        partial void OnRatingFilterChanged(string value) { if (!_applyingProgrammatic) ApplyFilters(); }
+        partial void OnYearFilterChanged(string value) { if (!_applyingProgrammatic) ApplyFilters(); }
+        partial void OnLanguageFilterChanged(string value) { if (!_applyingProgrammatic) ApplyFilters(); }
+        partial void OnAnimeOnlyChanged(bool value) { if (!_applyingProgrammatic) ApplyFilters(); }
         partial void OnOnlyMatchedChanged(bool value) { if (!_applyingProgrammatic) ApplyFilters(); }
+
+        /// <summary>"80% +" -> 80, "Any rating" -> null.</summary>
+        public static int? ParseMinRating(string? filter)
+        {
+            if (string.IsNullOrWhiteSpace(filter)) return null;
+            var digits = new string(filter.Where(char.IsDigit).ToArray());
+            return int.TryParse(digits, out int value) && digits.Length > 0 ? value : null;
+        }
+
+        public static bool YearMatches(int? year, string? filter)
+        {
+            if (string.IsNullOrWhiteSpace(filter) ||
+                string.Equals(filter, "Any year", StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (!year.HasValue) return false;
+            if (string.Equals(filter, "Before 1980", StringComparison.OrdinalIgnoreCase))
+                return year.Value < 1980;
+            var digits = new string(filter.Where(char.IsDigit).ToArray());
+            if (int.TryParse(digits, out int decade))
+                return year.Value >= decade && year.Value <= decade + 9;
+            return true;
+        }
 
         // TMDb splits genres differently per media type: movies get separate
         // "Fantasy" and "Science Fiction", series get the combined
@@ -115,11 +152,18 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
 
         public void RefreshGenres()
         {
-            var genres = _owner.LibrarySnapshot()
+            var snapshot = _owner.LibrarySnapshot();
+            var genres = snapshot
                 .SelectMany(t => t.Genres)
                 .Where(g => !string.IsNullOrWhiteSpace(g))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .OrderBy(g => g, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            var languages = snapshot
+                .Select(t => t.LanguageName)
+                .Where(l => !string.IsNullOrWhiteSpace(l))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(l => l, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
             System.Windows.Application.Current?.Dispatcher.InvokeAsync(() =>
@@ -133,9 +177,18 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                 else if (selected != GenreFilter)
                     GenreFilter = selected;
 
-                // Newly enriched titles gained genres since the current results
-                // were computed - recompute so they appear under the active filter
-                // without the user having to touch it again.
+                string selectedLanguage = LanguageFilter;
+                LanguagesAvailable.Clear();
+                LanguagesAvailable.Add("All");
+                foreach (string l in languages) LanguagesAvailable.Add(l);
+                if (selectedLanguage != "All" && !languages.Contains(selectedLanguage, StringComparer.OrdinalIgnoreCase))
+                    LanguageFilter = "All";
+                else if (selectedLanguage != LanguageFilter)
+                    LanguageFilter = selectedLanguage;
+
+                // Newly enriched titles gained genres/language since the current
+                // results were computed - recompute so they appear under the
+                // active filters without the user having to touch them again.
                 ApplyFilters();
             });
         }
@@ -156,6 +209,27 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                 query = query.Where(t => GenreMatches(t.Genres, selected));
             }
 
+            if (AnimeOnly)
+                query = query.Where(t => t.IsAnime);
+
+            int? minRating = ParseMinRating(RatingFilter);
+            if (minRating.HasValue)
+                query = query.Where(t => t.Rating.HasValue && t.Rating.Value >= minRating.Value);
+
+            if (!string.IsNullOrWhiteSpace(YearFilter) &&
+                !string.Equals(YearFilter, "Any year", StringComparison.OrdinalIgnoreCase))
+            {
+                string yearSel = YearFilter;
+                query = query.Where(t => YearMatches(t.Year ?? t.ParsedYear, yearSel));
+            }
+
+            if (!string.IsNullOrWhiteSpace(LanguageFilter) &&
+                !string.Equals(LanguageFilter, "All", StringComparison.OrdinalIgnoreCase))
+            {
+                string langSel = LanguageFilter;
+                query = query.Where(t => string.Equals(t.LanguageName, langSel, StringComparison.OrdinalIgnoreCase));
+            }
+
             if (!string.IsNullOrWhiteSpace(SearchText))
             {
                 string needle = SearchText.Trim();
@@ -169,6 +243,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
             {
                 "Year" => query.OrderByDescending(t => t.Year ?? t.ParsedYear ?? 0).ThenBy(t => t.DisplayTitle, StringComparer.OrdinalIgnoreCase),
                 "Rating" => query.OrderByDescending(t => t.Rating ?? -1).ThenBy(t => t.DisplayTitle, StringComparer.OrdinalIgnoreCase),
+                "Popular" => query.OrderByDescending(t => t.Popularity ?? 0).ThenBy(t => t.DisplayTitle, StringComparer.OrdinalIgnoreCase),
                 "Recent" => query.OrderByDescending(t => t.AddedDate),
                 _ => query.OrderBy(t => t.DisplayTitle, StringComparer.OrdinalIgnoreCase),
             };

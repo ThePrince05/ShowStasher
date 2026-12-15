@@ -121,15 +121,20 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                     Log($"Loaded {indexed.Count} titles from the last scan.", "INFO");
                 }
 
-                // 2) Fresh scan (never blocks the visible UI).
-                await RescanAsync();
-
-                // 3) Background enrichment + home rows.
+                // 2) Start background enrichment NOW (on the index objects).
+                //    Everything it learns is persisted to the DB immediately, so
+                //    it is not wasted when the fresh scan below replaces the
+                //    title objects - the post-scan cache apply picks it all up.
+                //    Waiting for the scan first delayed metadata (and with it
+                //    genre/language/anime filtering) by a minute or more.
                 _ = Task.Run(async () =>
                 {
                     await EnrichLibraryAsync(_enrichCts.Token);
                     await Home.RefreshAsync();
                 });
+
+                // 3) Fresh scan (never blocks the visible UI).
+                await RescanAsync();
                 _ = Home.RefreshAsync();
             }
             catch (Exception ex)
@@ -177,6 +182,16 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                 if (!string.IsNullOrEmpty(old.Pg)) title.Pg = old.Pg;
                 title.Genres = old.Genres;
                 title.Cast = old.Cast;
+                title.OriginalLanguage = old.OriginalLanguage;
+                title.OriginCountries = old.OriginCountries;
+                title.Keywords = old.Keywords;
+                title.VoteCount = old.VoteCount;
+                title.Popularity = old.Popularity;
+                title.TrailerYouTubeKey = old.TrailerYouTubeKey;
+                title.RuntimeMinutes = old.RuntimeMinutes;
+                title.NumberOfSeasons = old.NumberOfSeasons;
+                title.NumberOfEpisodes = old.NumberOfEpisodes;
+                title.PosterLoadedUrl = old.PosterLoadedUrl;
                 title.RefreshComputed();
             }
             return scanned;
@@ -215,7 +230,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                 var match = await _db.GetMetadataMatchAsync(title.LookupKey, organiserType);
                 TmdbDetail? detail = null;
                 if (match != null)
-                    detail = await _db.GetDetailCacheAsync(match.ProviderId, title.TmdbMediaType);
+                    detail = await _db.GetDetailCacheAsync(match.ProviderId, title.TmdbMediaType, allowStaleSchema: true);
 
                 var t = title;
                 await Application.Current.Dispatcher.InvokeAsync(() =>
@@ -240,7 +255,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         {
             if (_tmdb == null || !_tmdb.HasApiKey || _db == null) return;
             var pending = LibrarySnapshot()
-                .Where(t => !t.TmdbId.HasValue)
+                .Where(t => !t.TmdbId.HasValue || string.IsNullOrWhiteSpace(t.OriginalLanguage))
                 .OrderBy(t => t.DisplayTitle, StringComparer.OrdinalIgnoreCase)
                 .ToList();
             if (pending.Count == 0) return;
@@ -262,6 +277,10 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                     {
                         gate.Release();
                         int n = Interlocked.Increment(ref done);
+                        // Periodically refresh filter options/results so genre,
+                        // language and anime filters fill in live during the pass
+                        // instead of only when the whole enrichment finishes.
+                        if (n % 50 == 0) Browse.RefreshGenres();
                         if (n % 10 == 0 || n == pending.Count)
                         {
                             double pct = pending.Count == 0 ? 100 : 100.0 * n / pending.Count;
@@ -289,11 +308,38 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
             }
         }
 
+        // The library list is replaced wholesale by the post-startup rescan;
+        // enrichment may be holding pre-scan title objects. Always apply results
+        // to the CURRENT object for the folder (and the captured one) so live
+        // filters/posters see them without waiting for the next launch.
+        private LibraryTitle CurrentFor(LibraryTitle captured) =>
+            LibrarySnapshot().FirstOrDefault(t =>
+                string.Equals(t.FolderPath, captured.FolderPath, StringComparison.OrdinalIgnoreCase)) ?? captured;
+
         public async Task<bool> EnrichTitleAsync(LibraryTitle title, CancellationToken ct = default)
         {
-            if (_tmdb == null || _db == null || title.TmdbId.HasValue) return title.TmdbId.HasValue;
+            if (_tmdb == null || _db == null) return false;
             try
             {
+                // Already matched, but the cached detail predates schema v2
+                // (no language/countries/keywords): refetch once to backfill the
+                // fields the anime/language/keyword filters need.
+                if (title.TmdbId.HasValue)
+                {
+                    if (!string.IsNullOrWhiteSpace(title.OriginalLanguage)) return true;
+                    var existing = await _recommendations!.GetDetailCachedOrFetchAsync(title.TmdbMediaType, title.TmdbId.Value, ct);
+                    if (existing != null)
+                    {
+                        var current = CurrentFor(title);
+                        await Application.Current.Dispatcher.InvokeAsync(() =>
+                        {
+                            title.ApplyDetail(existing);
+                            if (!ReferenceEquals(current, title)) current.ApplyDetail(existing);
+                        });
+                        _ = LoadPosterAsync(current);
+                    }
+                    return existing != null;
+                }
                 var best = await _tmdb.SearchBestAsync(title.ParsedTitleOrFolder(), title.ParsedYear ?? title.Year, title.TmdbMediaType, ct);
                 if (best == null) return false;
 
@@ -301,19 +347,25 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                     best.Id, best.Title, best.Year);
 
                 var detail = await _recommendations!.GetDetailCachedOrFetchAsync(title.TmdbMediaType, best.Id, ct);
+                var currentTitle = CurrentFor(title);
                 await Application.Current.Dispatcher.InvokeAsync(() =>
                 {
-                    title.TmdbId = best.Id;
-                    title.IsMatched = true;
-                    if (detail != null) title.ApplyDetail(detail);
-                    else
+                    void ApplyTo(LibraryTitle target)
                     {
-                        title.Title = best.Title;
-                        if (best.Year.HasValue) title.Year = best.Year;
-                        if (!string.IsNullOrWhiteSpace(best.PosterUrl)) title.PosterUrl = best.PosterUrl;
-                        title.Rating = best.VoteAverage > 0 ? (int)Math.Round(best.VoteAverage * 10) : title.Rating;
-                        title.RefreshComputed();
+                        target.TmdbId = best.Id;
+                        target.IsMatched = true;
+                        if (detail != null) target.ApplyDetail(detail);
+                        else
+                        {
+                            target.Title = best.Title;
+                            if (best.Year.HasValue) target.Year = best.Year;
+                            if (!string.IsNullOrWhiteSpace(best.PosterUrl)) target.PosterUrl = best.PosterUrl;
+                            target.Rating = best.VoteAverage > 0 ? (int)Math.Round(best.VoteAverage * 10) : target.Rating;
+                            target.RefreshComputed();
+                        }
                     }
+                    ApplyTo(title);
+                    if (!ReferenceEquals(currentTitle, title)) ApplyTo(currentTitle);
                 });
                 // A poster that was a placeholder (or never requested) now has a URL.
                 _ = LoadPosterAsync(title);
