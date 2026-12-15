@@ -22,6 +22,14 @@ dotnet test  "D:\Projects\Visual Studio\ShowStasher\Code\ShowStasher.sln"
 
 Target framework for all projects: `net8.0-windows10.0.17763.0`, WPF, `PlatformTarget=x86` (matches original).
 
+**Viewer icon & shortcuts:** `ShowStasher.Viewer` embeds `Assets/Images/app.ico`
+(`<ApplicationIcon>`; regenerated multi-size 16–128 from the organiser's 128px logo
+frame with proper downscales — the original `top-image 2.ico` 32px frame is blurry).
+`scripts/pin-viewer-taskbar.ps1` builds Release and creates Desktop + Start Menu +
+taskbar-pins-folder shortcuts to the stable Release exe path. Windows 11 has no
+programmatic "Pin to taskbar" verb for shortcuts: to do the final pin, launch the
+Viewer and right-click its taskbar icon → "Pin to taskbar" (one time).
+
 ## 2. Library layout the Viewer reads (never writes/moves media files)
 
 Default roots (configurable in Viewer → Settings, persisted in DB `Settings`):
@@ -235,6 +243,11 @@ placeholder (`Assets/Images/placeholder.png`) until then.
       your library" rail (`GetTrendingSplitAsync`); verified live: of 40 trending titles,
       4 owned / 35 not-owned, and a not-owned card opens a metadata-only detail page
       (e.g. *Avengers: Doomsday* — banner shown, Play/Open-folder/episodes hidden).
+- [x] App icon embedded (regenerated crisp multi-size `app.ico`) and Desktop/Start/taskbar
+      shortcuts created by `scripts/pin-viewer-taskbar.ps1`; verified the Release exe
+      launches from the shortcut with the correct icon (shell-icon extraction at
+      16px/32px). Win11 taskbar pin itself needs the one-time right-click on the
+      running app's taskbar icon (no programmatic verb exists).
 - [x] Watch Later: detail-page toggle (library + candidate titles), Watch Later page
       with remove buttons, Home preview rail, `WatchLater` DB table. Poster reliability
       rework (retry-on-failure via `PosterLoadedUrl`, shared placeholder, separate
