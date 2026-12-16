@@ -35,10 +35,13 @@ code and the shared `%APPDATA%\ShowStasher\Database.db` cache (including your TM
 - **Watch Later** — tap “＋ Watch Later” on any title's detail page (library or
   trending-not-owned) to save it; find everything under the Watch Later tab or the
   Home rail, and remove items with the ✕ on their card
-- **Finished-watch tracking** — with MPC-HC’s web interface enabled (Options →
-  Player, port 13579), finishing a movie/episode in MPC-HC automatically marks it
-  watched (badges, a “Finished watching” rail, a Hide-watched filter, and removal
-  from Watch Later); toggle it in Settings
+- **Manual watched marking** — “Mark watched” on a title's detail page (movies
+  toggle the film; series mark/unmark all episodes, with per-episode toggles in
+  the episode list). Watched titles get a ✓ badge, appear under “Finished
+  watching”, honour the Hide-watched filter, and leave Watch Later
+- **Rescan & re-match** — the header ⟳ Rescan button re-scans the library folders
+  anytime, and a matched title's detail page always offers “Change match…” to
+  correct its TMDb match
 - **4K badges** on cards whose files are 2160p/UHD, resolution in the meta line,
   and poster sizes that scale up with your window/TV
 - **Recommendations check the drive first** — “Recommended for you” / “More like this”

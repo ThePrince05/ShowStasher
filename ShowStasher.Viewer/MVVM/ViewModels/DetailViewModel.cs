@@ -53,6 +53,24 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
 
         partial void OnIsInWatchLaterChanged(bool value) => OnPropertyChanged(nameof(WatchLaterButtonText));
 
+        // Manual watched toggle (title level): movies toggle their file, series
+        // mark/unmark ALL episodes. Text reflects full/partial/none state.
+        [ObservableProperty] private string _watchedButtonText = "Mark watched";
+
+        public string MatchButtonText => Title?.IsMatched == true ? "Change match…" : "Find match…";
+
+        partial void OnIsMatchedChanged(bool value) => OnPropertyChanged(nameof(MatchButtonText));
+
+        private string ComputeWatchedButtonText()
+        {
+            if (Title == null) return "Mark watched";
+            if (Title.IsWatched) return "✓ Watched";
+            if (Title.HasWatchedEpisode) return "Mark all watched";
+            return "Mark watched";
+        }
+
+        private void RefreshWatchedButtonText() => WatchedButtonText = ComputeWatchedButtonText();
+
         public ObservableCollection<EpisodeFile> Episodes { get; } = new();
         public ObservableCollection<int> Seasons { get; } = new();
         public ObservableCollection<CastItemViewModel> CastItems { get; } = new();
@@ -132,6 +150,37 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
             catch (Exception ex)
             {
                 _owner.StatusText = $"Watch Later update failed: {ex.Message}";
+            }
+        }
+
+        [RelayCommand]
+        private async Task ToggleWatchedAsync()
+        {
+            if (Title == null) return;
+            try
+            {
+                bool target = !Title.IsWatched;
+                await _owner.SetTitleWatchedAsync(Title, target);
+                RefreshWatchedButtonText();
+            }
+            catch (Exception ex)
+            {
+                _owner.StatusText = $"Watched update failed: {ex.Message}";
+            }
+        }
+
+        [RelayCommand]
+        private async Task ToggleEpisodeWatchedAsync(EpisodeFile? episode)
+        {
+            if (Title == null || episode == null) return;
+            try
+            {
+                await _owner.SetEpisodeWatchedAsync(Title, episode, !episode.IsWatched);
+                RefreshWatchedButtonText();
+            }
+            catch (Exception ex)
+            {
+                _owner.StatusText = $"Episode watched update failed: {ex.Message}";
             }
         }
 
@@ -234,6 +283,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                 ? $"On disk: {title.FolderPath}"
                 : string.Empty;
             IsMatched = title.IsMatched || title.TmdbId.HasValue;
+            RefreshWatchedButtonText();
             PlayButtonText = title.Type == "Series" ? "▶ Play first episode" : "▶ Play";
 
             // Enrich on demand if this title has not been matched yet.

@@ -11,7 +11,6 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
-using System.Windows.Threading;
 using Application = System.Windows.Application;
 
 namespace ShowStasher.Viewer.MVVM.ViewModels
@@ -24,9 +23,6 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         private PosterCacheService? _posters;
         private RecommendationService? _recommendations;
         private LibraryScanner? _scanner;
-        private PlaybackTrackerService? _mpcTracker;
-        private DispatcherTimer? _mpcTimer;
-        private bool _mpcPolling;
         private HashSet<string> _watchedFiles = new(StringComparer.OrdinalIgnoreCase);
         private CancellationTokenSource? _enrichCts;
         private bool _initialized;
@@ -55,14 +51,6 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         [ObservableProperty] private string _moviesPath = string.Empty;
         [ObservableProperty] private string _tvPath = string.Empty;
         [ObservableProperty] private string _tmdbApiKey = string.Empty;
-
-        [ObservableProperty] private bool _trackMpcHc = true;
-
-        partial void OnTrackMpcHcChanged(bool value)
-        {
-            if (_db != null) _ = _db.SaveSettingAsync("ViewerTrackMpcHc", value ? "true" : "false");
-            if (value) StartMpcTimer(); else StopMpcTimer();
-        }
 
         public bool IsFileWatched(string filePath) =>
             !string.IsNullOrEmpty(filePath) && _watchedFiles.Contains(filePath);
@@ -128,7 +116,6 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                 MoviesPath = savedMoviesPath ?? DefaultPath(@"E:\Movies");
                 TvPath = savedTvPath ?? DefaultPath(@"E:\TV Series");
                 TmdbApiKey = await _db.GetSettingAsync("TMDbApiKey") ?? string.Empty;
-                TrackMpcHc = await _db.GetSettingAsync("ViewerTrackMpcHc") != "false";
 
                 // Persist defaults on first run so Settings shows the real paths.
                 if (savedMoviesPath == null) await _db.SaveSettingAsync("ViewerMoviesPath", MoviesPath);
@@ -142,8 +129,6 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                 _posters = new PosterCacheService(imageApi, Log);
                 _tmdb = new TmdbClient(TmdbApiKey, api, Log);
                 _recommendations = new RecommendationService(_tmdb, _db, Log);
-                _mpcTracker = new PlaybackTrackerService(new MpcHcClient(), ResolveTitleByPath, ResolveByFileName, OnPlaybackFinishedAsync, Log);
-                if (TrackMpcHc) StartMpcTimer();
 
                 if (!_tmdb.HasApiKey)
                     Log("No TMDb API key saved — artwork/metadata enrichment is disabled. Open Settings to add the key you use in ShowStasher.", "WARN");
@@ -204,7 +189,6 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                 await _db.SaveLibraryIndexAsync(merged);
                 await ApplyCachedMetadataAsync(merged);
                 await LoadWatchedFlagsAsync();
-                if (TrackMpcHc) _ = BuildFileNameIndexAsync();
                 Log($"Scan complete: {merged.Count(t => t.Type == "Movie")} movies, {merged.Count(t => t.Type == "Series")} series.", "INFO");
             }
             catch (OperationCanceledException) { }
@@ -453,192 +437,140 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
             await Detail.LoadAsync(title, force: true);
         }
 
-        // ---------------- MPC-HC finished-watch tracking ----------------
-        // Filename -> (title, full path) index for window-title tracking.
-        // Built once in the background (series enumeration is the slow part).
-        private Dictionary<string, (LibraryTitle Title, string FilePath)>? _fileNameIndex;
-        private bool _fileIndexBuilding;
-
-        private (LibraryTitle? Title, string? FilePath) ResolveByFileName(string fileName)
+        // ---------------- Manual watched marking ----------------
+        public async Task SetTitleWatchedAsync(LibraryTitle title, bool watched)
         {
-            var index = _fileNameIndex;
-            if (index == null)
+            if (_db == null || title == null) return;
+            var current = CurrentFor(title);
+
+            if (watched)
             {
-                _ = BuildFileNameIndexAsync();
-                return (null, null);
+                var files = _scanner != null
+                    ? await _scanner.EnumerateEpisodesAsync(current)
+                    : new List<EpisodeFile>();
+                if (files.Count == 0)
+                {
+                    await _db.RecordWatchedAsync(new WatchedItem
+                    {
+                        FilePath = current.FolderPath,
+                        FolderPath = current.FolderPath,
+                        TmdbId = current.TmdbId,
+                        MediaType = current.TmdbMediaType,
+                        Title = current.DisplayTitle,
+                        Type = current.Type,
+                        FinishedAt = DateTime.UtcNow,
+                    });
+                    _watchedFiles.Add(current.FolderPath);
+                }
+                foreach (var ep in files)
+                {
+                    await _db.RecordWatchedAsync(new WatchedItem
+                    {
+                        FilePath = ep.FilePath,
+                        FolderPath = current.FolderPath,
+                        TmdbId = current.TmdbId,
+                        MediaType = current.TmdbMediaType,
+                        Title = current.DisplayTitle,
+                        Type = current.Type,
+                        Season = ep.Season,
+                        Episode = ep.Episode,
+                        FinishedAt = DateTime.UtcNow,
+                    });
+                    _watchedFiles.Add(ep.FilePath);
+                    await _db.DeletePlaybackHistoryAsync(ep.FilePath);
+                }
+                // Watched titles leave Watch Later (both key shapes).
+                await _db.RemoveWatchLaterAsync(WatchLaterItem.KeyForOwned(current.FolderPath));
+                if (current.TmdbId.HasValue)
+                    await _db.RemoveWatchLaterAsync(WatchLaterItem.KeyForCandidate(current.TmdbMediaType, current.TmdbId.Value));
             }
-            return index.TryGetValue(fileName, out var hit) ? (hit.Title, hit.FilePath) : (null, null);
+            else
+            {
+                await _db.DeleteWatchedByFolderAsync(current.FolderPath);
+                _watchedFiles.RemoveWhere(f => IsPathUnderFolder(f, current.FolderPath));
+            }
+
+            await RefreshWatchedFlagsAsync(current, title);
+            StatusText = watched
+                ? $"Marked '{current.DisplayTitle}' as watched \u2713"
+                : $"Unmarked '{current.DisplayTitle}' as watched";
+            if (Browse.HideWatched) Browse.ApplyFilters();
+            _ = Home.RefreshAsync();
+            _ = WatchLater.RefreshAsync();
         }
 
-        private async Task BuildFileNameIndexAsync()
+        public async Task SetEpisodeWatchedAsync(LibraryTitle title, EpisodeFile episode, bool watched)
         {
-            if (_fileIndexBuilding || _fileNameIndex != null || _scanner == null) return;
-            _fileIndexBuilding = true;
-            try
+            if (_db == null || title == null || episode == null) return;
+            var current = CurrentFor(title);
+            if (watched)
             {
-                var map = new Dictionary<string, (LibraryTitle, string)>(StringComparer.OrdinalIgnoreCase);
-                foreach (var t in LibrarySnapshot())
+                await _db.RecordWatchedAsync(new WatchedItem
+                {
+                    FilePath = episode.FilePath,
+                    FolderPath = current.FolderPath,
+                    TmdbId = current.TmdbId,
+                    MediaType = current.TmdbMediaType,
+                    Title = current.DisplayTitle,
+                    Type = current.Type,
+                    Season = episode.Season,
+                    Episode = episode.Episode,
+                    FinishedAt = DateTime.UtcNow,
+                });
+                _watchedFiles.Add(episode.FilePath);
+                await _db.DeletePlaybackHistoryAsync(episode.FilePath);
+            }
+            else
+            {
+                await _db.DeleteWatchedAsync(episode.FilePath);
+                _watchedFiles.Remove(episode.FilePath);
+            }
+            episode.IsWatched = watched;
+            await RefreshWatchedFlagsAsync(current, title);
+            if (Browse.HideWatched) Browse.ApplyFilters();
+            _ = Home.RefreshAsync();
+        }
+
+        private static bool IsPathUnderFolder(string filePath, string folderPath) =>
+            string.Equals(filePath, folderPath, StringComparison.OrdinalIgnoreCase) ||
+            filePath.StartsWith(folderPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>Recomputes IsWatched/HasWatchedEpisode on the given instances from _watchedFiles.</summary>
+        private async Task RefreshWatchedFlagsAsync(params LibraryTitle[] titles)
+        {
+            foreach (var t in titles.Distinct())
+            {
+                bool hasEpisode = false, complete = false;
+                if (t.Type == "Series" && _scanner != null)
                 {
                     try
                     {
-                        if (t.Type == "Series")
-                        {
-                            var episodes = await _scanner.EnumerateEpisodesAsync(t);
-                            foreach (var ep in episodes)
-                            {
-                                if (!map.ContainsKey(ep.FileName)) map[ep.FileName] = (t, ep.FilePath);
-                            }
-                        }
-                        else if (Directory.Exists(t.FolderPath))
-                        {
-                            foreach (string file in Directory.EnumerateFiles(t.FolderPath))
-                            {
-                                string name = Path.GetFileName(file);
-                                if (!map.ContainsKey(name)) map[name] = (t, file);
-                            }
-                        }
+                        var eps = await _scanner.EnumerateEpisodesAsync(t);
+                        hasEpisode = eps.Any(e => _watchedFiles.Contains(e.FilePath));
+                        complete = eps.Count > 0 && eps.All(e => _watchedFiles.Contains(e.FilePath));
                     }
                     catch { }
                 }
-                _fileNameIndex = map;
-                Log($"MPC-HC window-tracking index ready ({map.Count} files).", "INFO");
-            }
-            catch { }
-            finally { _fileIndexBuilding = false; }
-        }
-
-        private LibraryTitle? ResolveTitleByPath(string filePath)
-        {
-            LibraryTitle? best = null;
-            foreach (var t in LibrarySnapshot())
-            {
-                string folder = t.FolderPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-                    + Path.DirectorySeparatorChar;
-                if (filePath.StartsWith(folder, StringComparison.OrdinalIgnoreCase) &&
-                    (best == null || t.FolderPath.Length > best.FolderPath.Length))
-                    best = t;
-            }
-            return best;
-        }
-
-        private void StartMpcTimer()
-        {
-            if (_mpcTracker == null || Application.Current == null) return;
-            _mpcTimer ??= new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
-            _mpcTimer.Tick -= OnMpcTick;
-            _mpcTimer.Tick += OnMpcTick;
-            if (!_mpcTimer.IsEnabled)
-            {
-                _mpcTimer.Start();
-                Log("MPC-HC finished-watch tracking started (localhost:13579).", "INFO");
-            }
-        }
-
-        private void StopMpcTimer() => _mpcTimer?.Stop();
-
-        /// <summary>Live MPC-HC connection state shown in Settings (diagnoses "tracking not working").</summary>
-        [ObservableProperty] private string _mpcStatusText = "MPC-HC: not checked yet";
-
-        private async void OnMpcTick(object? sender, EventArgs e)
-        {
-            if (_mpcPolling || _mpcTracker == null) return;
-            _mpcPolling = true;
-            try
-            {
-                var status = await _mpcTracker.PollOnceAsync(_enrichCts?.Token ?? default);
-                string text;
-                if (status == null && _mpcTracker.LastMode == "window")
-                    text = $"MPC-HC: tracking via window title (web interface unreachable) — {_mpcTracker.LastWindowFile}.";
-                else if (status == null)
-                    text = "MPC-HC: not connected — open MPC-HC with the web interface enabled (Options > Player, port 13579).";
-                else if (status.State == 0)
-                    text = "MPC-HC: connected (stopped).";
+                bool isWatched = t.Type == "Series" ? complete : _watchedFiles.Any(f => IsPathUnderFolder(f, t.FolderPath));
+                var target = t;
+                var dispatcher = Application.Current?.Dispatcher;
+                if (dispatcher == null)
+                {
+                    target.HasWatchedEpisode = hasEpisode;
+                    target.IsWatched = isWatched;
+                    target.RefreshComputed();
+                }
                 else
                 {
-                    string stateLabel = status.State == 1 ? "paused" : "playing";
-                    string file = string.IsNullOrWhiteSpace(status.FilePath) ? "" : $" — {Path.GetFileName(status.FilePath)}";
-                    text = $"MPC-HC: connected ({stateLabel}{file}).";
-                }
-                if (MpcStatusText != text) MpcStatusText = text;
-            }
-            catch (OperationCanceledException) { }
-            catch (Exception ex) { Log($"MPC-HC poll failed: {ex.Message}", "WARN"); }
-            finally { _mpcPolling = false; }
-        }
-
-        private async Task OnPlaybackFinishedAsync(PlaybackSession session)
-        {
-            if (_db == null) return;
-
-            var title = session.Title != null
-                ? CurrentFor(session.Title)
-                : LibrarySnapshot().FirstOrDefault(t =>
-                    string.Equals(t.FolderPath, session.FolderPath, StringComparison.OrdinalIgnoreCase));
-            string display = title?.DisplayTitle ?? Path.GetFileNameWithoutExtension(session.FilePath);
-            string folderPath = !string.IsNullOrEmpty(session.FolderPath) ? session.FolderPath : title?.FolderPath ?? string.Empty;
-
-            var item = new WatchedItem
-            {
-                FilePath = session.FilePath,
-                FolderPath = folderPath,
-                TmdbId = title?.TmdbId ?? session.Title?.TmdbId,
-                MediaType = title?.TmdbMediaType ?? session.Title?.TmdbMediaType ?? string.Empty,
-                Title = display,
-                Type = title?.Type ?? session.Title?.Type ?? "Movie",
-                Season = session.Season,
-                Episode = session.Episode,
-                FinishedAt = DateTime.UtcNow,
-                DurationSeconds = session.DurationSeconds.HasValue ? (int)session.DurationSeconds.Value : null,
-                WatchedSeconds = (int)session.MaxPositionSeconds,
-            };
-
-            await _db.RecordWatchedAsync(item);
-            _watchedFiles.Add(session.FilePath);
-            // A finished watch must leave Continue Watching immediately.
-            await _db.DeletePlaybackHistoryAsync(session.FilePath);
-
-            // Finished watching removes it from Watch Later (both key shapes).
-            if (!string.IsNullOrEmpty(folderPath))
-                await _db.RemoveWatchLaterAsync(WatchLaterItem.KeyForOwned(folderPath));
-            if (item.TmdbId.HasValue && !string.IsNullOrEmpty(item.MediaType))
-                await _db.RemoveWatchLaterAsync(WatchLaterItem.KeyForCandidate(item.MediaType, item.TmdbId.Value));
-
-            bool seriesCompleted = false;
-            if (title != null && title.Type == "Series" && _scanner != null)
-            {
-                try
-                {
-                    var episodes = await _scanner.EnumerateEpisodesAsync(title);
-                    seriesCompleted = episodes.Count > 0 && episodes.All(ep => _watchedFiles.Contains(ep.FilePath));
-                }
-                catch { }
-            }
-
-            var dispatcher = Application.Current?.Dispatcher;
-            if (dispatcher != null)
-            {
-                await dispatcher.InvokeAsync(() =>
-                {
-                    if (title != null)
+                    await dispatcher.InvokeAsync(() =>
                     {
-                        if (title.Type == "Series")
-                        {
-                            title.HasWatchedEpisode = true;
-                            if (seriesCompleted) title.IsWatched = true;
-                        }
-                        else
-                        {
-                            title.IsWatched = true;
-                        }
-                        title.RefreshComputed();
-                    }
-                    StatusText = $"Finished watching '{display}' ✓ marked watched";
-                    if (Browse.HideWatched) Browse.ApplyFilters();
-                });
+                        target.HasWatchedEpisode = hasEpisode;
+                        target.IsWatched = isWatched;
+                        target.RefreshComputed();
+                    });
+                }
             }
-
-            _ = Home.RefreshAsync();
-            _ = WatchLater.RefreshAsync();
         }
 
         private async Task LoadWatchedFlagsAsync()
@@ -826,6 +758,15 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
             try { await load(); }
             catch (OperationCanceledException) { }
             catch (Exception ex) { Log($"Could not open details: {ex.Message}", "ERROR"); }
+        }
+
+        /// <summary>Re-scans the library folders (also re-applies matches/watched flags).</summary>
+        [RelayCommand]
+        private async Task RescanLibraryAsync()
+        {
+            await RescanAsync();
+            await Home.RefreshAsync();
+            StatusText = $"Rescan complete — {LibrarySummary}";
         }
 
         [RelayCommand]

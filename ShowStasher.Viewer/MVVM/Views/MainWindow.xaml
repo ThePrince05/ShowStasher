@@ -86,8 +86,12 @@
                                  ToolTip="Search your library" />
                     </Border>
 
-                    <Button Grid.Column="4" Style="{StaticResource GhostButton}" Content="SETTINGS"
-                            Command="{Binding OpenSettingsCommand}" VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Style="{StaticResource GhostButton}" Content="⟳ Rescan"
+                                Command="{Binding RescanLibraryCommand}" ToolTip="Re-scan library folders" />
+                        <Button Style="{StaticResource GhostButton}" Content="SETTINGS" Margin="8,0,0,0"
+                                Command="{Binding OpenSettingsCommand}" />
+                    </StackPanel>
 
                     <StackPanel Grid.Column="5" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
                         <Button x:Name="MinimizeButton" Style="{StaticResource TitleBarButton}" Click="Minimize_Click" ToolTip="Minimize">

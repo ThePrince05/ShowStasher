@@ -522,6 +522,34 @@ namespace ShowStasher.Viewer.Services
             catch (Exception ex) { _log($"DB playback-history delete failed: {ex.Message}", "WARN"); }
         }
 
+        public async Task DeleteWatchedAsync(string filePath)
+        {
+            if (string.IsNullOrWhiteSpace(filePath)) return;
+            try
+            {
+                using var connection = OpenConnection();
+                var command = connection.CreateCommand();
+                command.CommandText = "DELETE FROM WatchedHistory WHERE FilePath = @file";
+                command.Parameters.AddWithValue("@file", filePath);
+                await command.ExecuteNonQueryAsync();
+            }
+            catch (Exception ex) { _log($"DB watched delete failed: {ex.Message}", "WARN"); }
+        }
+
+        public async Task DeleteWatchedByFolderAsync(string folderPath)
+        {
+            if (string.IsNullOrWhiteSpace(folderPath)) return;
+            try
+            {
+                using var connection = OpenConnection();
+                var command = connection.CreateCommand();
+                command.CommandText = "DELETE FROM WatchedHistory WHERE FolderPath = @folder";
+                command.Parameters.AddWithValue("@folder", folderPath);
+                await command.ExecuteNonQueryAsync();
+            }
+            catch (Exception ex) { _log($"DB watched-folder delete failed: {ex.Message}", "WARN"); }
+        }
+
         // ---------------- Playback history ----------------
         public async Task RecordPlaybackAsync(string folderPath, string filePath)
         {

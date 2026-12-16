@@ -28,6 +28,13 @@ namespace ShowStasher.Viewer.MVVM.Views
                 target.Text = dialog.SelectedPath;
         }
 
+        private void Rescan_Click(object sender, RoutedEventArgs e)
+        {
+            _vm.RescanLibraryCommand.Execute(null);
+            DialogResult = true;
+            Close();
+        }
+
         private async void Save_Click(object sender, RoutedEventArgs e)
         {
             await _vm.SaveSettingsAsync(MoviesPathBox.Text.Trim(), TvPathBox.Text.Trim(), ApiKeyBox.Password.Trim(), rescan: false);

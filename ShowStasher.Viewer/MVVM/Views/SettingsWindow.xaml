@@ -33,10 +33,9 @@
         <TextBlock Style="{StaticResource DimText}" FontSize="11"
                    Text="Shared with ShowStasher (stored in the same Settings table). Leave unchanged to keep the current key." />
 
-        <CheckBox Content="Track finished watching via MPC-HC (localhost web interface)" IsChecked="{Binding TrackMpcHc}"
-                  Foreground="{StaticResource NdText}" FontFamily="Inter" FontSize="13" Margin="0,14,0,0"
-                  ToolTip="Polls MPC-HC on 127.0.0.1:13579 while it plays. Enable the web interface in MPC-HC (Options > Player). Finished movies/episodes are marked watched and removed from Watch Later." />
-        <TextBlock Text="{Binding MpcStatusText}" Style="{StaticResource DimText}" FontSize="11" Margin="0,6,0,0" TextWrapping="Wrap" />
+        <Button Content="⟳ Rescan library now" Click="Rescan_Click" Style="{StaticResource GhostButton}"
+                HorizontalAlignment="Left" Margin="0,14,0,0"
+                ToolTip="Re-scan the library folders and refresh matches/posters" />
 
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,22,0,0">
             <Button Content="Cancel" IsCancel="True" Style="{StaticResource GhostButton}" />

@@ -52,11 +52,14 @@
                                     Visibility="{Binding Title.IsOnDisk, Converter={StaticResource BoolToVisibility}}" />
                             <Button Style="{StaticResource GhostButton}" Content="{Binding TrailerButtonText}" Command="{Binding OpenTrailerInBrowserCommand}" Margin="10,0,0,0" ToolTip="Open trailer in your default browser" />
                             <Button Style="{StaticResource GhostButton}" Content="{Binding WatchLaterButtonText}" Command="{Binding ToggleWatchLaterCommand}" Margin="10,0,0,0" />
+                            <Button Style="{StaticResource GhostButton}" Content="{Binding WatchedButtonText}" Command="{Binding ToggleWatchedCommand}" Margin="10,0,0,0"
+                                    Visibility="{Binding Title.IsOnDisk, Converter={StaticResource BoolToVisibility}}" />
                             <Button Style="{StaticResource GhostButton}" Content="Open folder" Command="{Binding OpenFolderCommand}" Margin="10,0,0,0"
                                     Visibility="{Binding Title.IsOnDisk, Converter={StaticResource BoolToVisibility}}" />
-                            <Button Content="Find match…" Command="{Binding RematchCommand}" Margin="10,0,0,0"
+                            <Button Content="{Binding MatchButtonText}" Command="{Binding RematchCommand}" Margin="10,0,0,0"
                                     Background="Transparent" Foreground="{StaticResource NdAmber}" BorderThickness="0" Cursor="Hand" FontSize="13"
-                                    Visibility="{Binding IsMatched, Converter={StaticResource InverseBoolToVisibility}}" />
+                                    ToolTip="Pick a different TMDb match for this title"
+                                    Visibility="{Binding Title.IsOnDisk, Converter={StaticResource BoolToVisibility}}" />
                         </WrapPanel>
                     </StackPanel>
                 </Grid>
@@ -117,8 +120,10 @@
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0" VerticalAlignment="Center">
                                             <TextBlock Text="{Binding SeasonEpisodeLabel}" Foreground="{StaticResource NdAccent}" FontWeight="Bold" />
-                                            <TextBlock Text="✓ Watched" Foreground="{StaticResource NdSuccess}" FontSize="11" FontWeight="Bold"
-                                                       Visibility="{Binding IsWatched, Converter={StaticResource BoolToVisibility}}" />
+                                            <Button Content="{Binding WatchedButtonText}" Margin="0,2,0,0" Padding="8,2" FontSize="11"
+                                                    Style="{StaticResource GhostButton}"
+                                                    Command="{Binding DataContext.ToggleEpisodeWatchedCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding}" />
                                             <TextBlock Text="{Binding ResolutionLabel}" Foreground="{StaticResource NdAmber}" FontSize="11" FontWeight="Bold"
                                                        Visibility="{Binding ResolutionLabel, Converter={StaticResource StringNotEmptyToVisibility}}" />
                                         </StackPanel>
