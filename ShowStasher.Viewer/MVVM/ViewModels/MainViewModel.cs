@@ -142,7 +142,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                 _posters = new PosterCacheService(imageApi, Log);
                 _tmdb = new TmdbClient(TmdbApiKey, api, Log);
                 _recommendations = new RecommendationService(_tmdb, _db, Log);
-                _mpcTracker = new PlaybackTrackerService(new MpcHcClient(), ResolveTitleByPath, OnPlaybackFinishedAsync, Log);
+                _mpcTracker = new PlaybackTrackerService(new MpcHcClient(), ResolveTitleByPath, ResolveByFileName, OnPlaybackFinishedAsync, Log);
                 if (TrackMpcHc) StartMpcTimer();
 
                 if (!_tmdb.HasApiKey)
@@ -204,6 +204,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                 await _db.SaveLibraryIndexAsync(merged);
                 await ApplyCachedMetadataAsync(merged);
                 await LoadWatchedFlagsAsync();
+                if (TrackMpcHc) _ = BuildFileNameIndexAsync();
                 Log($"Scan complete: {merged.Count(t => t.Type == "Movie")} movies, {merged.Count(t => t.Type == "Series")} series.", "INFO");
             }
             catch (OperationCanceledException) { }
@@ -453,6 +454,59 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         }
 
         // ---------------- MPC-HC finished-watch tracking ----------------
+        // Filename -> (title, full path) index for window-title tracking.
+        // Built once in the background (series enumeration is the slow part).
+        private Dictionary<string, (LibraryTitle Title, string FilePath)>? _fileNameIndex;
+        private bool _fileIndexBuilding;
+
+        private (LibraryTitle? Title, string? FilePath) ResolveByFileName(string fileName)
+        {
+            var index = _fileNameIndex;
+            if (index == null)
+            {
+                _ = BuildFileNameIndexAsync();
+                return (null, null);
+            }
+            return index.TryGetValue(fileName, out var hit) ? (hit.Title, hit.FilePath) : (null, null);
+        }
+
+        private async Task BuildFileNameIndexAsync()
+        {
+            if (_fileIndexBuilding || _fileNameIndex != null || _scanner == null) return;
+            _fileIndexBuilding = true;
+            try
+            {
+                var map = new Dictionary<string, (LibraryTitle, string)>(StringComparer.OrdinalIgnoreCase);
+                foreach (var t in LibrarySnapshot())
+                {
+                    try
+                    {
+                        if (t.Type == "Series")
+                        {
+                            var episodes = await _scanner.EnumerateEpisodesAsync(t);
+                            foreach (var ep in episodes)
+                            {
+                                if (!map.ContainsKey(ep.FileName)) map[ep.FileName] = (t, ep.FilePath);
+                            }
+                        }
+                        else if (Directory.Exists(t.FolderPath))
+                        {
+                            foreach (string file in Directory.EnumerateFiles(t.FolderPath))
+                            {
+                                string name = Path.GetFileName(file);
+                                if (!map.ContainsKey(name)) map[name] = (t, file);
+                            }
+                        }
+                    }
+                    catch { }
+                }
+                _fileNameIndex = map;
+                Log($"MPC-HC window-tracking index ready ({map.Count} files).", "INFO");
+            }
+            catch { }
+            finally { _fileIndexBuilding = false; }
+        }
+
         private LibraryTitle? ResolveTitleByPath(string filePath)
         {
             LibraryTitle? best = null;
@@ -493,7 +547,9 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
             {
                 var status = await _mpcTracker.PollOnceAsync(_enrichCts?.Token ?? default);
                 string text;
-                if (status == null)
+                if (status == null && _mpcTracker.LastMode == "window")
+                    text = $"MPC-HC: tracking via window title (web interface unreachable) — {_mpcTracker.LastWindowFile}.";
+                else if (status == null)
                     text = "MPC-HC: not connected — open MPC-HC with the web interface enabled (Options > Player, port 13579).";
                 else if (status.State == 0)
                     text = "MPC-HC: connected (stopped).";

@@ -54,9 +54,31 @@ namespace ShowStasher.Viewer.Services
 
             using var connection = new SqliteConnection(_connectionString);
             connection.Open();
-            using var pragma = connection.CreateCommand();
-            pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;";
-            pragma.ExecuteNonQuery();
+            // Prefer WAL, but never let an unavailable WAL sidecar (locked/stale
+            // -shm/-wal from a crashed/killed process) brick startup: fall back
+            // to rollback-journal mode, which only needs the main db file.
+            try
+            {
+                using var pragma = connection.CreateCommand();
+                pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;";
+                pragma.ExecuteNonQuery();
+            }
+            catch (SqliteException)
+            {
+                try
+                {
+                    using var fallback = connection.CreateCommand();
+                    fallback.CommandText = "PRAGMA journal_mode=DELETE; PRAGMA busy_timeout=5000;";
+                    fallback.ExecuteNonQuery();
+                }
+                catch (SqliteException)
+                {
+                    // Stored mode may already be DELETE; busy_timeout alone is enough.
+                    using var timeoutOnly = connection.CreateCommand();
+                    timeoutOnly.CommandText = "PRAGMA busy_timeout=5000;";
+                    timeoutOnly.ExecuteNonQuery();
+                }
+            }
 
             var cmd = connection.CreateCommand();
             cmd.CommandText = @"

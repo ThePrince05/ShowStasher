@@ -48,8 +48,10 @@ namespace ShowStasher.Viewer.Services
                     FilePath = FirstString(fields, "filepath", "file", "filename", "path", "displayname"),
                 };
 
-                status.DurationSeconds = FirstSeconds(fields, "durationstring", "duration", "length", "totallength");
-                status.PositionSeconds = FirstSeconds(fields, "positionstring", "position", "pos", "currentposition");
+                // Numeric fields first (millisecond precision); clock strings are
+                // rounded to seconds and kept as fallback for builds without them.
+                status.DurationSeconds = FirstSeconds(fields, "duration", "durationstring", "length", "totallength");
+                status.PositionSeconds = FirstSeconds(fields, "position", "positionstring", "pos", "currentposition");
                 if (status.PositionSeconds == null && status.DurationSeconds.HasValue)
                 {
                     double? percent = FirstDouble(fields, "percent", "percentage", "progress");
@@ -65,6 +67,15 @@ namespace ShowStasher.Viewer.Services
         {
             if (string.IsNullOrWhiteSpace(body)) return null;
             var vars = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+            // Current MPC-HC (2.8.x) format: <p id="filepath">...</p> elements,
+            // no JS variables at all. Parse those first (JS-var builds below win
+            // on key collisions, which don't occur in practice).
+            foreach (Match m in Regex.Matches(body, @"<p\s+id=""([^""]+)""[^>]*>([^<]*)</p>", RegexOptions.IgnoreCase))
+            {
+                vars[m.Groups[1].Value] = System.Net.WebUtility.HtmlDecode(m.Groups[2].Value.Trim());
+            }
+
             foreach (Match m in Regex.Matches(body, @"var\s+(\w+)\s*=\s*(?:""([^""]*)""|([\d.\-]+))\s*;", RegexOptions.IgnoreCase))
             {
                 string name = m.Groups[1].Value;
@@ -78,17 +89,25 @@ namespace ShowStasher.Viewer.Services
                 State = ParseState(Get(vars, "state", "status")),
                 FilePath = FirstString(vars, "filepath", "file", "filename", "path", "displayname"),
             };
-            status.DurationSeconds = FirstSeconds(vars, "durationstring", "duration", "length");
-            status.PositionSeconds = FirstSeconds(vars, "positionstring", "position", "pos");
+            status.DurationSeconds = FirstSeconds(vars, "duration", "durationstring", "length");
+            status.PositionSeconds = FirstSeconds(vars, "position", "positionstring", "pos");
             if (status.PositionSeconds == null && status.DurationSeconds.HasValue &&
                 vars.TryGetValue("percent", out string? pctRaw) &&
                 double.TryParse(pctRaw, NumberStyles.Any, CultureInfo.InvariantCulture, out double pct))
             {
                 status.PositionSeconds = status.DurationSeconds.Value * (pct > 1 ? pct / 100.0 : pct);
             }
+            if (string.IsNullOrWhiteSpace(status.FilePath) &&
+                vars.TryGetValue("filepatharg", out string? encoded) && !string.IsNullOrWhiteSpace(encoded))
+            {
+                // URL-encoded path variant some builds emit alongside filepath.
+                try { status.FilePath = Uri.UnescapeDataString(encoded); } catch { }
+            }
             if (string.IsNullOrWhiteSpace(status.FilePath))
             {
                 // Fallback: some builds only embed the path in page text/markup.
+                // (The <p id="filepath"> element above already matches this regex
+                // too, but only reaches here if that element was absent.)
                 var pathMatch = Regex.Match(body, @"[A-Za-z]:\\[^""<>\r\n]+\.(?:mkv|mp4|avi|mov|wmv|m4v|ts|mpg|mpeg|webm)", RegexOptions.IgnoreCase);
                 if (pathMatch.Success)
                     status.FilePath = UnescapeJs(pathMatch.Value);
@@ -196,17 +215,29 @@ namespace ShowStasher.Viewer.Services
     {
         public const string BaseUrl = "http://127.0.0.1:13579";
         private static readonly HttpClient Client = new() { Timeout = TimeSpan.FromSeconds(2) };
+        private static readonly string[] Hosts = { "127.0.0.1", "localhost" };
 
         public async Task<MpcStatus?> GetStatusAsync(CancellationToken ct = default)
         {
-            var json = await TryGetAsync($"{BaseUrl}/variables.json", ct);
-            if (json != null)
+            // Some builds bind IPv4 only, others answer on "localhost" (::1) -
+            // try both spellings before declaring MPC unreachable.
+            foreach (string host in Hosts)
             {
-                var parsed = MpcStatusParser.ParseJson(json);
-                if (parsed != null) return parsed;
+                string baseUrl = $"http://{host}:13579";
+                var json = await TryGetAsync($"{baseUrl}/variables.json", ct);
+                if (json != null)
+                {
+                    var parsed = MpcStatusParser.ParseJson(json);
+                    if (parsed != null) return parsed;
+                }
+                var html = await TryGetAsync($"{baseUrl}/variables.html", ct);
+                if (html != null)
+                {
+                    var parsed = MpcStatusParser.ParseHtml(html);
+                    if (parsed != null) return parsed;
+                }
             }
-            var html = await TryGetAsync($"{BaseUrl}/variables.html", ct);
-            return html == null ? null : MpcStatusParser.ParseHtml(html);
+            return null;
         }
 
         private static async Task<string?> TryGetAsync(string url, CancellationToken ct)
@@ -241,22 +272,92 @@ namespace ShowStasher.Viewer.Services
     {
         private static readonly Regex SeasonFolderRegex = new(@"Season\s*(\d+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+        private static readonly string[] MpcProcessNames = { "mpc-hc64", "mpc-hc", "mpc-be64", "mpc-be", "mpchc" };
+        private static readonly HashSet<string> VideoExtensions = new(StringComparer.OrdinalIgnoreCase)
+            { ".mkv", ".mp4", ".avi", ".mov", ".wmv", ".m4v", ".ts", ".mpg", ".mpeg", ".webm" };
+
         private readonly MpcHcClient _mpc;
         private readonly Func<string, LibraryTitle?> _resolveByPath;
+        private readonly Func<string, (LibraryTitle? Title, string? FilePath)> _resolveByFileName;
         private readonly Func<PlaybackSession, Task> _onFinished;
         private readonly Action<string, string> _log;
         private PlaybackSession? _session;
 
+        // Window-title fallback (web interface unreachable): accumulate wall-clock
+        // while the same MPC window title stays up, judge against TMDb runtime.
+        private PlaybackSession? _windowSession;
+        private DateTime? _windowLastPollUtc;
+        private bool _windowFinishFired;
+
         public PlaybackTrackerService(MpcHcClient mpc, Func<string, LibraryTitle?> resolveByPath,
+            Func<string, (LibraryTitle? Title, string? FilePath)> resolveByFileName,
             Func<PlaybackSession, Task> onFinished, Action<string, string> log)
         {
             _mpc = mpc;
             _resolveByPath = resolveByPath;
+            _resolveByFileName = resolveByFileName;
             _onFinished = onFinished;
             _log = log;
         }
 
-        public PlaybackSession? CurrentSession => _session;
+        public PlaybackSession? CurrentSession => _session ?? _windowSession;
+
+        /// <summary>"web" when position comes from the web interface, "window" for title tracking, else null.</summary>
+        public string? LastMode { get; private set; }
+
+        public string? LastWindowFile { get; private set; }
+
+        public static bool IsFinished(double watchedSeconds, double? durationSeconds) =>
+            durationSeconds is > 0 &&
+            (watchedSeconds >= durationSeconds.Value * 0.85 || durationSeconds.Value - watchedSeconds <= 180);
+
+        /// <summary>
+        /// Extracts the media file name from an MPC-HC/BE window title
+        /// ("Movie.mkv - MPC-HC"), or null when no file is loaded.
+        /// </summary>
+        public static string? ParseWindowTitle(string? windowTitle)
+        {
+            if (string.IsNullOrWhiteSpace(windowTitle)) return null;
+            string title = windowTitle.Trim();
+
+            int dash = title.LastIndexOf(" - ", StringComparison.Ordinal);
+            if (dash >= 0)
+            {
+                string suffix = title.Substring(dash + 3);
+                if (suffix.StartsWith("MPC", StringComparison.OrdinalIgnoreCase) ||
+                    suffix.StartsWith("Media Player Classic", StringComparison.OrdinalIgnoreCase))
+                    title = title.Substring(0, dash).Trim();
+            }
+
+            // Strip leading decorations some builds add (e.g. "[Paused] file.mkv").
+            title = Regex.Replace(title, @"^\[[^\]]+\]\s*", "").Trim();
+
+            int dot = title.LastIndexOf('.');
+            if (dot <= 0) return null;
+            string ext = title.Substring(dot);
+            return VideoExtensions.Contains(ext) ? title : null;
+        }
+
+        private static (string ProcessName, string FileName)? FindMpcWindowFile()
+        {
+            foreach (string name in MpcProcessNames)
+            {
+                System.Diagnostics.Process[] processes;
+                try { processes = System.Diagnostics.Process.GetProcessesByName(name); }
+                catch { continue; }
+                foreach (var proc in processes)
+                {
+                    try
+                    {
+                        string? fileName = ParseWindowTitle(proc.MainWindowTitle);
+                        if (fileName != null) return (name, fileName);
+                    }
+                    catch { /* process exited mid-enumeration */ }
+                    finally { proc.Dispose(); }
+                }
+            }
+            return null;
+        }
 
         /// <summary>Polls once; returns the raw status (null when MPC-HC is unreachable).</summary>
         public async Task<MpcStatus?> PollOnceAsync(CancellationToken ct = default)
@@ -268,8 +369,18 @@ namespace ShowStasher.Viewer.Services
             if (status == null || string.IsNullOrWhiteSpace(status.FilePath) || status.State == 0)
             {
                 await EndSessionAsync().ConfigureAwait(false);
+                if (status == null)
+                    await PollWindowFallbackAsync().ConfigureAwait(false);
                 return status;
             }
+
+            // Web interface answered: it is authoritative (real position), so any
+            // window-title session is superseded without a finish evaluation.
+            LastMode = "web";
+            LastWindowFile = null;
+            _windowSession = null;
+            _windowLastPollUtc = null;
+            _windowFinishFired = false;
 
             if (_session == null || !string.Equals(_session.FilePath, status.FilePath, StringComparison.OrdinalIgnoreCase))
             {
@@ -287,6 +398,95 @@ namespace ShowStasher.Viewer.Services
                     _session.DurationSeconds = status.DurationSeconds.Value;
             }
             return status;
+        }
+
+        /// <summary>
+        /// Fallback when the web interface is unreachable: watch MPC-HC process
+        /// window titles, accumulate wall-clock time per file, and judge against
+        /// the TMDb runtime. Pauses inflate the estimate, hence the same 85%
+        /// threshold as the (accurate) web path.
+        /// </summary>
+        private async Task PollWindowFallbackAsync()
+        {
+            var found = FindMpcWindowFile();
+            if (found == null)
+            {
+                await EndWindowSessionAsync().ConfigureAwait(false);
+                LastMode = null;
+                LastWindowFile = null;
+                return;
+            }
+
+            LastMode = "window";
+            LastWindowFile = found.Value.FileName;
+            var resolved = _resolveByFileName(found.Value.FileName);
+            string key = resolved.FilePath ?? found.Value.FileName;
+
+            if (_windowSession == null || !string.Equals(_windowSession.FilePath, key, StringComparison.OrdinalIgnoreCase))
+            {
+                // Upgrade-in-place case (filename-only session now resolved):
+                // keep accumulated time instead of restarting the session.
+                bool upgrade = _windowSession != null && _windowSession.Title == null &&
+                               resolved.FilePath != null &&
+                               string.Equals(Path.GetFileName(resolved.FilePath), found.Value.FileName, StringComparison.OrdinalIgnoreCase);
+                if (upgrade)
+                {
+                    _windowSession!.FilePath = resolved.FilePath!;
+                    _windowSession.Title = resolved.Title;
+                    _windowSession.FolderPath = resolved.Title?.FolderPath ?? _windowSession.FolderPath;
+                    _windowSession.DurationSeconds = RuntimeSeconds(resolved.Title);
+                }
+                else
+                {
+                    await EndWindowSessionAsync().ConfigureAwait(false);
+                    var parsed = FilenameParser.Parse(key);
+                    _windowSession = new PlaybackSession
+                    {
+                        FilePath = key,
+                        FolderPath = resolved.Title?.FolderPath ?? Path.GetDirectoryName(key) ?? string.Empty,
+                        Title = resolved.Title,
+                        Season = parsed.Season,
+                        Episode = parsed.Episode,
+                        DurationSeconds = RuntimeSeconds(resolved.Title),
+                    };
+                    _windowFinishFired = false;
+                    _log($"MPC-HC window tracking: '{found.Value.FileName}' (web interface unavailable).", "INFO");
+                }
+            }
+
+            var now = DateTime.UtcNow;
+            if (_windowSession != null && _windowLastPollUtc.HasValue)
+            {
+                double delta = (now - _windowLastPollUtc.Value).TotalSeconds;
+                if (delta > 0 && delta < 60)
+                    _windowSession.MaxPositionSeconds += delta;
+            }
+            _windowLastPollUtc = now;
+
+            if (_windowSession != null && !_windowFinishFired &&
+                _windowSession.DurationSeconds is > 0 &&
+                _windowSession.MaxPositionSeconds >= _windowSession.DurationSeconds.Value)
+            {
+                _windowFinishFired = true;
+                try { await _onFinished(_windowSession).ConfigureAwait(false); }
+                catch (Exception ex) { _log($"Finished-watch handling failed: {ex.Message}", "ERROR"); }
+            }
+        }
+
+        private static double? RuntimeSeconds(LibraryTitle? title) =>
+            title?.RuntimeMinutes is > 0 ? title.RuntimeMinutes.Value * 60.0 : null;
+
+        private async Task EndWindowSessionAsync()
+        {
+            var session = _windowSession;
+            _windowSession = null;
+            _windowLastPollUtc = null;
+            if (session == null || _windowFinishFired) return;
+            if (!IsFinished(session.MaxPositionSeconds, session.DurationSeconds))
+                return;
+            _windowFinishFired = false;
+            try { await _onFinished(session).ConfigureAwait(false); }
+            catch (Exception ex) { _log($"Finished-watch handling failed: {ex.Message}", "ERROR"); }
         }
 
         private PlaybackSession? StartSession(string filePath)
@@ -331,7 +531,7 @@ namespace ShowStasher.Viewer.Services
 
             double duration = session.DurationSeconds ?? 0;
             double watched = session.MaxPositionSeconds;
-            bool finished = duration > 0 && (watched >= duration * 0.85 || duration - watched <= 180);
+            bool finished = IsFinished(watched, session.DurationSeconds);
             if (!finished)
             {
                 _log($"MPC-HC session ended before finishing '{Path.GetFileName(session.FilePath)}' ({watched:0}s).", "INFO");

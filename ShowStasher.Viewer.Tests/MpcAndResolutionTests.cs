@@ -57,6 +57,30 @@ namespace ShowStasher.Viewer.Tests
         }
 
         [Fact]
+        public void ParseHtml_MpcHc28ParagraphFormat()
+        {
+            // Real MPC-HC 2.8.6 /variables.html: <p id="key">value</p>, no JS vars.
+            string html =
+                "<html><body class=\"page-variables\">" +
+                "<p id=\"file\">Wildwood.mkv</p>" +
+                "<p id=\"filepath\">E:\\Movies\\W\\Wildwood (2026)\\Wildwood.mkv</p>" +
+                "<p id=\"state\">1</p>" +
+                "<p id=\"statestring\">Paused</p>" +
+                "<p id=\"position\">7764608</p>" +
+                "<p id=\"positionstring\">02:09:25</p>" +
+                "<p id=\"duration\">7825400</p>" +
+                "<p id=\"durationstring\">02:10:25</p>" +
+                "<p id=\"version\">2.8.6.0</p>" +
+                "</body></html>";
+            var status = MpcStatusParser.ParseHtml(html);
+            Assert.NotNull(status);
+            Assert.Equal(1, status.State); // paused
+            Assert.Equal(@"E:\Movies\W\Wildwood (2026)\Wildwood.mkv", status.FilePath);
+            Assert.Equal(7764.608, status.PositionSeconds.Value, precision: 3);
+            Assert.Equal(7825.4, status.DurationSeconds.Value, precision: 3);
+        }
+
+        [Fact]
         public void ParseHtml_FilePathOnlyInMarkup()
         {
             string html = "<html><body><span>E:\\Movies\\A\\Alpha (2018)\\Alpha.2018.2160p.mkv</span>" +
@@ -74,6 +98,30 @@ namespace ShowStasher.Viewer.Tests
         public void ParseSecondsValue_ClocksAndUnits(string raw, double expected)
         {
             Assert.Equal(expected, MpcStatusParser.ParseSecondsValue(raw));
+        }
+
+        [Theory]
+        [InlineData("Avengers.Age.of.Ultron.2015.2160p.mkv - MPC-HC", "Avengers.Age.of.Ultron.2015.2160p.mkv")]
+        [InlineData("01 - Pilot.mkv - MPC-BE", "01 - Pilot.mkv")]
+        [InlineData("[Paused] Movie.mp4 - MPC-HC", "Movie.mp4")]
+        [InlineData("MPC-HC", null)]
+        [InlineData("", null)]
+        [InlineData(null, null)]
+        [InlineData("Some Document.pdf - MPC-HC", null)]
+        public void ParseWindowTitle_ExtractsMediaFileName(string? title, string? expected)
+        {
+            Assert.Equal(expected, PlaybackTrackerService.ParseWindowTitle(title));
+        }
+
+        [Theory]
+        [InlineData(6600.0, 7200.0, true)]    // 91%
+        [InlineData(6120.0, 7200.0, true)]    // exactly 85%
+        [InlineData(6000.0, 7200.0, false)]   // 83%
+        [InlineData(7100.0, 7200.0, true)]    // within 3 minutes of the end
+        [InlineData(100.0, null, false)]      // unknown duration never finishes
+        public void IsFinished_Thresholds(double watched, double? duration, bool expected)
+        {
+            Assert.Equal(expected, PlaybackTrackerService.IsFinished(watched, duration));
         }
 
         [Theory]
