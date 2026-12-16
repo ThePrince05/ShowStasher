@@ -24,9 +24,12 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         [ObservableProperty] private string _yearFilter = "Any year";
         [ObservableProperty] private string _languageFilter = "All";
         [ObservableProperty] private bool _animeOnly;
+        [ObservableProperty] private bool _hideWatched;
         [ObservableProperty] private bool _onlyMatched;
         [ObservableProperty] private string _statusLine = string.Empty;
         [ObservableProperty] private double _scrollOffset;
+
+        public double PendingScrollOffset { get; set; }
 
         public ObservableCollection<LibraryTitle> Items { get; } = new();
         public ObservableCollection<string> GenresAvailable { get; } = new() { "All" };
@@ -63,6 +66,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
             YearFilter = "Any year";
             LanguageFilter = "All";
             AnimeOnly = false;
+            HideWatched = false;
             SortMode = "Title";
             OnlyMatched = false;
             _owner.SearchText = string.Empty;
@@ -95,6 +99,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         partial void OnYearFilterChanged(string value) { if (!_applyingProgrammatic) ApplyFilters(); }
         partial void OnLanguageFilterChanged(string value) { if (!_applyingProgrammatic) ApplyFilters(); }
         partial void OnAnimeOnlyChanged(bool value) { if (!_applyingProgrammatic) ApplyFilters(); }
+        partial void OnHideWatchedChanged(bool value) { if (!_applyingProgrammatic) ApplyFilters(); }
         partial void OnOnlyMatchedChanged(bool value) { if (!_applyingProgrammatic) ApplyFilters(); }
 
         /// <summary>"80% +" -> 80, "Any rating" -> null.</summary>
@@ -212,6 +217,9 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
 
             if (AnimeOnly)
                 query = query.Where(t => t.IsAnime);
+
+            if (HideWatched)
+                query = query.Where(t => !t.IsWatched);
 
             int? minRating = ParseMinRating(RatingFilter);
             if (minRating.HasValue)

@@ -25,12 +25,52 @@ namespace ShowStasher.Viewer.MVVM.Views
         private const string KeyHeight = "ViewerWindowHeight";
         private const string KeyMaximized = "ViewerWindowMaximized";
 
+        private bool _loadingDismissed;
+        private double _lastCardWidth;
+
         public MainWindow()
         {
             InitializeComponent();
             DataContext = new MainViewModel();
             StateChanged += OnStateChanged;
             RestorePlacement();
+            SizeChanged += OnSizeChanged;
+            if (ViewModel is MainViewModel vm)
+                vm.PropertyChanged += OnViewModelPropertyChanged;
+        }
+
+        private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(MainViewModel.IsLoading) &&
+                ViewModel?.IsLoading == false)
+            {
+                DismissLoadingOverlay();
+            }
+        }
+
+        private void DismissLoadingOverlay()
+        {
+            if (_loadingDismissed) return;
+            _loadingDismissed = true;
+            var animation = new System.Windows.Media.Animation.DoubleAnimation(
+                1.0, 0.0, new Duration(TimeSpan.FromMilliseconds(450)));
+            animation.Completed += (_, _) => LoadingOverlay.Visibility = Visibility.Collapsed;
+            LoadingOverlay.BeginAnimation(OpacityProperty, animation);
+        }
+
+        // Poster cards scale with window width so they stay readable on large
+        // TVs viewed from across a room (150px on laptop widths up to 300px at
+        // 4K-class widths), with title/meta type scaling to match.
+        private void OnSizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            if (ActualWidth < 200 || System.Windows.Application.Current == null) return;
+            double cardWidth = Math.Clamp(ActualWidth / 8.5, 150, 300);
+            if (Math.Abs(cardWidth - _lastCardWidth) < 2) return;
+            _lastCardWidth = cardWidth;
+            System.Windows.Application.Current.Resources["PosterCardWidth"] = cardWidth;
+            System.Windows.Application.Current.Resources["PosterCardHeight"] = cardWidth * 1.5;
+            System.Windows.Application.Current.Resources["PosterCardTitleFont"] = Math.Clamp(cardWidth / 11.5, 13, 20);
+            System.Windows.Application.Current.Resources["PosterCardMetaFont"] = Math.Clamp(cardWidth / 15, 11, 14);
         }
 
         private MainViewModel? ViewModel => DataContext as MainViewModel;

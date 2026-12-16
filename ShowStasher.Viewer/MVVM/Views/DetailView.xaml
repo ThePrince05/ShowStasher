@@ -3,7 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              Background="{StaticResource NdBg}">
     <ScrollViewer x:Name="DetailScroller" Style="{StaticResource ThinScrollViewer}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                  PreviewMouseWheel="OnPreviewMouseWheel" ScrollChanged="OnScrollChanged">
+                  PreviewMouseWheel="OnPreviewMouseWheel" Loaded="OnLoaded" ScrollChanged="OnScrollChanged">
         <StackPanel>
             <!-- Hero -->
             <Grid Height="440">
@@ -97,7 +97,13 @@
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Style="{StaticResource SectionTitle}" Text="Episodes" VerticalAlignment="Center" />
                         <ComboBox ItemsSource="{Binding Seasons}" SelectedItem="{Binding SelectedSeason}"
-                                  Width="130" Margin="16,0,0,0" VerticalAlignment="Center" />
+                                  Width="150" Margin="16,0,0,0" VerticalAlignment="Center">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding StringFormat='Season {0}'}" />
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
                     </StackPanel>
                     <ListBox Background="Transparent" BorderThickness="0" ItemsSource="{Binding Episodes}" Margin="0,10,0,0">
                         <ListBox.ItemTemplate>
@@ -105,11 +111,17 @@
                                 <Border BorderBrush="{StaticResource NdSubtle}" BorderThickness="0,0,0,1" Padding="4,10">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="74" />
+                                            <ColumnDefinition Width="96" />
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Grid.Column="0" Text="{Binding SeasonEpisodeLabel}" Foreground="{StaticResource NdAccent}" FontWeight="Bold" VerticalAlignment="Center" />
+                                        <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding SeasonEpisodeLabel}" Foreground="{StaticResource NdAccent}" FontWeight="Bold" />
+                                            <TextBlock Text="✓ Watched" Foreground="{StaticResource NdSuccess}" FontSize="11" FontWeight="Bold"
+                                                       Visibility="{Binding IsWatched, Converter={StaticResource BoolToVisibility}}" />
+                                            <TextBlock Text="{Binding ResolutionLabel}" Foreground="{StaticResource NdAmber}" FontSize="11" FontWeight="Bold"
+                                                       Visibility="{Binding ResolutionLabel, Converter={StaticResource StringNotEmptyToVisibility}}" />
+                                        </StackPanel>
                                         <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                             <TextBlock Text="{Binding DisplayTitle}" Foreground="White" FontSize="14" TextTrimming="CharacterEllipsis" />
                                             <TextBlock Text="{Binding FileName}" Foreground="{StaticResource NdMuted}" FontSize="11" TextTrimming="CharacterEllipsis" />

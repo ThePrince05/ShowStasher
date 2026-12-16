@@ -73,6 +73,21 @@ namespace ShowStasher.Viewer.Models
         public int? VoteCount { get; set; }
         public double? Popularity { get; set; }
 
+        /// <summary>Best resolution tag among the title's files ("4K", "1080p", ...), from file names.</summary>
+        public string ResolutionLabel { get; set; } = string.Empty;
+
+        public bool Has4K => string.Equals(ResolutionLabel, "4K", StringComparison.OrdinalIgnoreCase);
+
+        // --- finished-watching state (MPC-HC tracking) ---
+        [ObservableProperty] private bool _isWatched;
+        [ObservableProperty] private bool _hasWatchedEpisode;
+
+        public string WatchedBadgeText =>
+            IsWatched ? "WATCHED ✓" : HasWatchedEpisode ? "STARTED ✓" : string.Empty;
+
+        partial void OnIsWatchedChanged(bool value) => OnPropertyChanged(nameof(WatchedBadgeText));
+        partial void OnHasWatchedEpisodeChanged(bool value) => OnPropertyChanged(nameof(WatchedBadgeText));
+
         public string LanguageName => LanguageNameForCode(OriginalLanguage);
 
         /// <summary>Anime = Animation genre + Japanese language/origin (western animation excluded).</summary>
@@ -133,6 +148,7 @@ namespace ShowStasher.Viewer.Models
                 if (Year.HasValue) parts.Add(Year.Value.ToString());
                 if (Rating.HasValue) parts.Add($"★ {Rating.Value}%");
                 if (!string.IsNullOrWhiteSpace(Pg)) parts.Add(Pg);
+                if (!string.IsNullOrWhiteSpace(ResolutionLabel)) parts.Add(ResolutionLabel);
                 parts.Add(Type == "Series" ? "TV Series" : "Movie");
                 return string.Join("  •  ", parts);
             }
@@ -173,6 +189,8 @@ namespace ShowStasher.Viewer.Models
             OnPropertyChanged(nameof(CastText));
             OnPropertyChanged(nameof(LanguageName));
             OnPropertyChanged(nameof(IsAnime));
+            OnPropertyChanged(nameof(Has4K));
+            OnPropertyChanged(nameof(WatchedBadgeText));
         }
 
         public void ApplyDetail(TmdbDetail detail)

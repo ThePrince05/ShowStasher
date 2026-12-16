@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="clr-namespace:ShowStasher.Viewer.MVVM.ViewModels"
         xmlns:views="clr-namespace:ShowStasher.Viewer.MVVM.Views"
+        xmlns:mah="http://metro.mahapps.com/winfx/xaml/controls"
         Title="ShowStasher Viewer" Width="1420" Height="880" MinWidth="900" MinHeight="600"
         WindowStartupLocation="Manual"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent" ResizeMode="CanResize"
@@ -25,6 +26,7 @@
 
     <!-- Root surface mirrors the organiser: ThemeWindowBg, radius 12, ThemeBorder.
          Header is 50px ThemeHeaderBg; footer is 35px ThemeFooterBg. -->
+    <Grid>
     <Border x:Name="RootBorder" Background="{StaticResource NdBg}" CornerRadius="12"
             BorderBrush="{StaticResource NdBorder}" BorderThickness="1" ClipToBounds="True">
         <Grid>
@@ -133,4 +135,24 @@
             </Border>
         </Grid>
     </Border>
+
+    <!-- Loading overlay: shown while services initialise (IsLoading), faded out
+         by MainWindow code-behind when the scan/index paint completes. -->
+    <Border x:Name="LoadingOverlay" Background="{StaticResource NdBg}" Panel.ZIndex="20">
+        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+            <Image Source="/Assets/Images/viewer-logo.png" Width="96" Height="96" HorizontalAlignment="Center" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,20,0,0">
+                <TextBlock Text="SHOW" Foreground="{StaticResource NdText}" FontFamily="Inter" FontSize="26" FontWeight="ExtraBold" />
+                <TextBlock Text="STASHER" Foreground="{StaticResource NdAccent}" FontFamily="Inter" FontSize="26" FontWeight="ExtraBold" />
+                <TextBlock Text="  VIEWER" Foreground="{StaticResource NdMuted}" FontFamily="Inter" FontSize="13" FontWeight="Bold" VerticalAlignment="Center" Margin="2,6,0,0" />
+            </StackPanel>
+            <mah:ProgressRing IsActive="True" Width="46" Height="46" Foreground="{StaticResource NdAccent}"
+                              HorizontalAlignment="Center" Margin="0,28,0,0" />
+            <TextBlock Text="{Binding StatusText}" Foreground="{StaticResource NdDim}" FontFamily="Inter" FontSize="13"
+                       HorizontalAlignment="Center" Margin="0,20,0,0" MaxWidth="560" TextTrimming="CharacterEllipsis" />
+            <TextBlock Text="Loading your library from E: (Mr Legend)…" Foreground="{StaticResource NdMuted}" FontFamily="Inter" FontSize="11"
+                       HorizontalAlignment="Center" Margin="0,6,0,0" />
+        </StackPanel>
+    </Border>
+    </Grid>
 </Window>

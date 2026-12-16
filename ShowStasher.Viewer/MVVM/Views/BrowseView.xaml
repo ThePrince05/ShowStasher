@@ -25,6 +25,8 @@
                     <ComboBox Width="104" ItemsSource="{Binding SortModes}" SelectedItem="{Binding SortMode}" Margin="0,0,0,4" />
                     <CheckBox Content="Anime only" Foreground="{StaticResource NdText}" IsChecked="{Binding AnimeOnly}"
                               VerticalAlignment="Center" Margin="14,0,0,4" />
+                    <CheckBox Content="Hide watched" Foreground="{StaticResource NdText}" IsChecked="{Binding HideWatched}"
+                              VerticalAlignment="Center" Margin="14,0,0,4" />
                     <CheckBox Content="Matched only" Foreground="{StaticResource NdText}" IsChecked="{Binding OnlyMatched}"
                               VerticalAlignment="Center" Margin="14,0,0,4" />
                     <Button Content="Clear" Command="{Binding ClearFiltersCommand}" Margin="14,0,0,4" VerticalAlignment="Center"

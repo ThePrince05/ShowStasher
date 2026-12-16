@@ -27,7 +27,7 @@
                     </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <Grid Margin="4" Width="158">
+                            <Grid Margin="4" Width="{DynamicResource PosterCardWidth}">
                                 <Button Background="Transparent" BorderThickness="0" Padding="0" Cursor="Hand"
                                         Command="{Binding DataContext.OpenTitleCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                         CommandParameter="{Binding}">
@@ -43,9 +43,9 @@
                                             </ControlTemplate.Triggers>
                                         </ControlTemplate>
                                     </Button.Template>
-                                    <StackPanel Width="150">
+                                    <StackPanel Width="{DynamicResource PosterCardWidth}">
                                         <Grid>
-                                            <Border Width="150" Height="225" CornerRadius="10" Background="{StaticResource NdCard}"
+                                            <Border Width="{DynamicResource PosterCardWidth}" Height="{DynamicResource PosterCardHeight}" CornerRadius="10" Background="{StaticResource NdCard}"
                                                     BorderBrush="{StaticResource NdBorder}" BorderThickness="1" ClipToBounds="True">
                                                 <Image Source="{Binding Title.PosterImage}" Stretch="UniformToFill" />
                                             </Border>
@@ -59,9 +59,9 @@
                                                 <TextBlock Text="NOT ON DISK" Foreground="{StaticResource NdAmber}" FontFamily="Inter" FontSize="9" FontWeight="Bold" />
                                             </Border>
                                         </Grid>
-                                        <TextBlock Text="{Binding Title.DisplayTitle}" Foreground="{StaticResource NdText}" FontFamily="Inter" FontSize="13" FontWeight="Bold"
+                                        <TextBlock Text="{Binding Title.DisplayTitle}" Foreground="{StaticResource NdText}" FontFamily="Inter" FontSize="{DynamicResource PosterCardTitleFont}" FontWeight="Bold"
                                                    Margin="2,6,2,0" TextTrimming="CharacterEllipsis" MaxHeight="34" />
-                                        <TextBlock Text="{Binding Title.MetaLine}" Foreground="{StaticResource NdMuted}" FontFamily="Inter" FontSize="11" Margin="2,1,2,0"
+                                        <TextBlock Text="{Binding Title.MetaLine}" Foreground="{StaticResource NdMuted}" FontFamily="Inter" FontSize="{DynamicResource PosterCardMetaFont}" Margin="2,1,2,0"
                                                    TextTrimming="CharacterEllipsis" />
                                     </StackPanel>
                                 </Button>

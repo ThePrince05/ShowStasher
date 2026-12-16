@@ -52,6 +52,9 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
 
         [ObservableProperty] private double _scrollOffset;
 
+        /// <summary>Scroll target awaiting layout (set by GoBack, consumed by the view).</summary>
+        public double PendingScrollOffset { get; set; }
+
         [ObservableProperty] private LibraryTitle? _hero;
         [ObservableProperty] private ImageSource? _heroBackdropImage;
         [ObservableProperty] private string _heroSynopsis = string.Empty;
@@ -59,6 +62,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         public ObservableCollection<LibraryTitle> Trending { get; } = new();
         public ObservableCollection<TrendingCandidateItem> TrendingNotOwned { get; } = new();
         public ObservableCollection<LibraryTitle> WatchLaterRow { get; } = new();
+        public ObservableCollection<LibraryTitle> WatchedRow { get; } = new();
         public ObservableCollection<GenreRailViewModel> GenreRails { get; } = new();
         public ObservableCollection<LibraryTitle> ForYou { get; } = new();
         public ObservableCollection<LibraryTitle> RecentlyAdded { get; } = new();
@@ -70,6 +74,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         public bool HasTrending => Trending.Count > 0;
         public bool HasTrendingNotOwned => TrendingNotOwned.Count > 0;
         public bool HasWatchLaterRow => WatchLaterRow.Count > 0;
+        public bool HasWatchedRow => WatchedRow.Count > 0;
         public bool HasGenreRails => GenreRails.Count > 0;
         public bool HasForYou => ForYou.Count > 0;
         public bool HasRecentlyAdded => RecentlyAdded.Count > 0;
@@ -184,6 +189,26 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                     OnPropertyChanged(nameof(HasWatchLaterRow));
                 });
                 _owner.RequestPosters(wlResolved.Select(r => r.Title).ToList());
+
+                // Finished-watching row (MPC-HC tracked), most recent first.
+                var watchedEntries = await _owner.Db.GetWatchedAsync();
+                var watchedByFolder = library
+                    .GroupBy(t => t.FolderPath, StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+                var watchedTitles = watchedEntries
+                    .Select(e => e.FolderPath)
+                    .Where(f => !string.IsNullOrEmpty(f))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Where(f => watchedByFolder.ContainsKey(f))
+                    .Select(f => watchedByFolder[f])
+                    .Take(18)
+                    .ToList();
+                await Application.Current.Dispatcher.InvokeAsync(() =>
+                {
+                    Replace(WatchedRow, watchedTitles);
+                    OnPropertyChanged(nameof(HasWatchedRow));
+                });
+                _owner.RequestPosters(watchedTitles);
 
                 // Hero: first trending title that has (or can get) a backdrop.
                 LibraryTitle? hero = null;

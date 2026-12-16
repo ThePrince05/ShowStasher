@@ -65,7 +65,7 @@ namespace ShowStasher.Viewer.Services
                         .Any(d => VideoFilesIn(d).Count > 0);
                     if (!hasTitleSubDirs)
                     {
-                        results.Add(MakeTitle(letterDir, root, "Movie", directFiles.Count));
+                        results.Add(MakeTitle(letterDir, root, "Movie", directFiles.Count, BestResolution(directFiles)));
                         continue;
                     }
                 }
@@ -75,7 +75,7 @@ namespace ShowStasher.Viewer.Services
                     ct.ThrowIfCancellationRequested();
                     var files = VideoFilesIn(titleDir);
                     if (files.Count == 0) continue;
-                    results.Add(MakeTitle(titleDir, root, "Movie", files.Count));
+                    results.Add(MakeTitle(titleDir, root, "Movie", files.Count, BestResolution(files)));
                 }
             }
             return results;
@@ -99,7 +99,7 @@ namespace ShowStasher.Viewer.Services
                     var episodes = EnumerateEpisodesInternal(showDir);
                     if (episodes.Count == 0) continue;
 
-                    var title = MakeTitle(showDir, root, "Series", episodes.Count);
+                    var title = MakeTitle(showDir, root, "Series", episodes.Count, BestResolution(episodes.Select(e => e.FilePath)));
                     title.SeasonsOnDisk = episodes
                         .Where(e => e.Season.HasValue)
                         .Select(e => e.Season!.Value)
@@ -112,14 +112,47 @@ namespace ShowStasher.Viewer.Services
             return results;
         }
 
-        private LibraryTitle MakeTitle(string folderPath, string root, string type, int fileCount)
+        private LibraryTitle MakeTitle(string folderPath, string root, string type, int fileCount, string resolutionLabel = "")
         {
             var title = LibraryTitle.FromFolder(folderPath, root, type);
             title.FileCount = fileCount;
+            title.ResolutionLabel = resolutionLabel;
             title.LookupKey = TitleNormalizer.Normalize(
                 string.IsNullOrWhiteSpace(title.ParsedTitle) ? title.FolderTitle : title.ParsedTitle);
             return title;
         }
+
+        /// <summary>Resolution tag recognised in a media file name ("4K" for 2160p/UHD).</summary>
+        public static string DetectResolution(string fileName)
+        {
+            if (string.IsNullOrWhiteSpace(fileName)) return string.Empty;
+            if (Regex.IsMatch(fileName, @"2160p|\b4k\b|\buhd\b", RegexOptions.IgnoreCase)) return "4K";
+            if (Regex.IsMatch(fileName, @"1080p", RegexOptions.IgnoreCase)) return "1080p";
+            if (Regex.IsMatch(fileName, @"720p", RegexOptions.IgnoreCase)) return "720p";
+            if (Regex.IsMatch(fileName, @"480p", RegexOptions.IgnoreCase)) return "480p";
+            return string.Empty;
+        }
+
+        /// <summary>Highest resolution tag among a title's files (4K &gt; 1080p &gt; 720p &gt; 480p).</summary>
+        public static string BestResolution(IEnumerable<string> fileNames)
+        {
+            string best = string.Empty;
+            foreach (string name in fileNames)
+            {
+                string tag = DetectResolution(Path.GetFileName(name));
+                if (ResolutionRank(tag) > ResolutionRank(best)) best = tag;
+            }
+            return best;
+        }
+
+        private static int ResolutionRank(string tag) => tag switch
+        {
+            "4K" => 4,
+            "1080p" => 3,
+            "720p" => 2,
+            "480p" => 1,
+            _ => 0,
+        };
 
         /// <summary>All media files of one title folder, sorted by season/episode.</summary>
         public Task<List<EpisodeFile>> EnumerateEpisodesAsync(LibraryTitle title)
@@ -173,7 +206,8 @@ namespace ShowStasher.Viewer.Services
                     FileName = fileName,
                     Season = season,
                     Episode = episode,
-                    EpisodeTitle = CleanEpisodeLabel(fileName, episode)
+                    EpisodeTitle = CleanEpisodeLabel(fileName, episode),
+                    ResolutionLabel = DetectResolution(fileName)
                 });
             }
 

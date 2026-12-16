@@ -72,7 +72,7 @@ namespace ShowStasher.Viewer.Services
         public string LocalPathForProfile(CastMember cast) =>
             Path.Combine(ImagesFolder, $"person_{cast.TmdbPersonId}.jpg");
 
-        public async Task<ImageSource?> GetPosterImageAsync(LibraryTitle title, int decodeWidth = 200)
+        public async Task<ImageSource?> GetPosterImageAsync(LibraryTitle title, int decodeWidth = 320)
         {
             if (title == null) return PlaceholderImage;
             if (string.IsNullOrWhiteSpace(title.PosterUrl)) return PlaceholderImage;
@@ -91,7 +91,7 @@ namespace ShowStasher.Viewer.Services
         }
 
         /// <summary>Poster for a bare TMDb candidate (trending-not-owned rail). Shares the file naming with library posters.</summary>
-        public async Task<ImageSource?> GetCandidatePosterImageAsync(TmdbCandidate candidate, int decodeWidth = 200)
+        public async Task<ImageSource?> GetCandidatePosterImageAsync(TmdbCandidate candidate, int decodeWidth = 320)
         {
             if (candidate == null || string.IsNullOrWhiteSpace(candidate.PosterUrl)) return PlaceholderImage;
             string local = Path.Combine(ImagesFolder, $"poster_{candidate.MediaType}_{candidate.Id}.jpg");

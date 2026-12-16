@@ -11,6 +11,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Threading;
 using Application = System.Windows.Application;
 
 namespace ShowStasher.Viewer.MVVM.ViewModels
@@ -23,6 +24,10 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         private PosterCacheService? _posters;
         private RecommendationService? _recommendations;
         private LibraryScanner? _scanner;
+        private PlaybackTrackerService? _mpcTracker;
+        private DispatcherTimer? _mpcTimer;
+        private bool _mpcPolling;
+        private HashSet<string> _watchedFiles = new(StringComparer.OrdinalIgnoreCase);
         private CancellationTokenSource? _enrichCts;
         private bool _initialized;
 
@@ -43,10 +48,24 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         [ObservableProperty] private string _statusText = "Starting…";
         [ObservableProperty] private string _librarySummary = string.Empty;
         [ObservableProperty] private bool _isBusy;
+
+        /// <summary>True until the initial scan/index paint completes; drives the loading overlay.</summary>
+        [ObservableProperty] private bool _isLoading = true;
         [ObservableProperty] private double _progressValue;
         [ObservableProperty] private string _moviesPath = string.Empty;
         [ObservableProperty] private string _tvPath = string.Empty;
         [ObservableProperty] private string _tmdbApiKey = string.Empty;
+
+        [ObservableProperty] private bool _trackMpcHc = true;
+
+        partial void OnTrackMpcHcChanged(bool value)
+        {
+            if (_db != null) _ = _db.SaveSettingAsync("ViewerTrackMpcHc", value ? "true" : "false");
+            if (value) StartMpcTimer(); else StopMpcTimer();
+        }
+
+        public bool IsFileWatched(string filePath) =>
+            !string.IsNullOrEmpty(filePath) && _watchedFiles.Contains(filePath);
         [ObservableProperty] private string _selectedNav = "Home";
 
         public HomeViewModel Home { get; private set; } = null!;
@@ -109,6 +128,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                 MoviesPath = savedMoviesPath ?? DefaultPath(@"E:\Movies");
                 TvPath = savedTvPath ?? DefaultPath(@"E:\TV Series");
                 TmdbApiKey = await _db.GetSettingAsync("TMDbApiKey") ?? string.Empty;
+                TrackMpcHc = await _db.GetSettingAsync("ViewerTrackMpcHc") != "false";
 
                 // Persist defaults on first run so Settings shows the real paths.
                 if (savedMoviesPath == null) await _db.SaveSettingAsync("ViewerMoviesPath", MoviesPath);
@@ -122,6 +142,8 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                 _posters = new PosterCacheService(imageApi, Log);
                 _tmdb = new TmdbClient(TmdbApiKey, api, Log);
                 _recommendations = new RecommendationService(_tmdb, _db, Log);
+                _mpcTracker = new PlaybackTrackerService(new MpcHcClient(), ResolveTitleByPath, OnPlaybackFinishedAsync, Log);
+                if (TrackMpcHc) StartMpcTimer();
 
                 if (!_tmdb.HasApiKey)
                     Log("No TMDb API key saved — artwork/metadata enrichment is disabled. Open Settings to add the key you use in ShowStasher.", "WARN");
@@ -152,10 +174,18 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                 // 3) Fresh scan (never blocks the visible UI).
                 await RescanAsync();
                 _ = Home.RefreshAsync();
+
+                // Initialise complete: dismiss the loading overlay (enrichment
+                // continues in the background behind the footer progress bar).
+                if (Application.Current?.Dispatcher is { } dispatcher)
+                    await dispatcher.InvokeAsync(() => IsLoading = false);
+                else
+                    IsLoading = false;
             }
             catch (Exception ex)
             {
                 Log($"Startup failed: {ex.Message}", "ERROR");
+                try { IsLoading = false; } catch { }
             }
         }
 
@@ -173,6 +203,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                 SetLibrary(merged);
                 await _db.SaveLibraryIndexAsync(merged);
                 await ApplyCachedMetadataAsync(merged);
+                await LoadWatchedFlagsAsync();
                 Log($"Scan complete: {merged.Count(t => t.Type == "Movie")} movies, {merged.Count(t => t.Type == "Series")} series.", "INFO");
             }
             catch (OperationCanceledException) { }
@@ -421,6 +452,160 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
             await Detail.LoadAsync(title, force: true);
         }
 
+        // ---------------- MPC-HC finished-watch tracking ----------------
+        private LibraryTitle? ResolveTitleByPath(string filePath)
+        {
+            LibraryTitle? best = null;
+            foreach (var t in LibrarySnapshot())
+            {
+                string folder = t.FolderPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                    + Path.DirectorySeparatorChar;
+                if (filePath.StartsWith(folder, StringComparison.OrdinalIgnoreCase) &&
+                    (best == null || t.FolderPath.Length > best.FolderPath.Length))
+                    best = t;
+            }
+            return best;
+        }
+
+        private void StartMpcTimer()
+        {
+            if (_mpcTracker == null || Application.Current == null) return;
+            _mpcTimer ??= new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+            _mpcTimer.Tick -= OnMpcTick;
+            _mpcTimer.Tick += OnMpcTick;
+            if (!_mpcTimer.IsEnabled)
+            {
+                _mpcTimer.Start();
+                Log("MPC-HC finished-watch tracking started (localhost:13579).", "INFO");
+            }
+        }
+
+        private void StopMpcTimer() => _mpcTimer?.Stop();
+
+        private async void OnMpcTick(object? sender, EventArgs e)
+        {
+            if (_mpcPolling || _mpcTracker == null) return;
+            _mpcPolling = true;
+            try { await _mpcTracker.PollOnceAsync(_enrichCts?.Token ?? default); }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { Log($"MPC-HC poll failed: {ex.Message}", "WARN"); }
+            finally { _mpcPolling = false; }
+        }
+
+        private async Task OnPlaybackFinishedAsync(PlaybackSession session)
+        {
+            if (_db == null) return;
+
+            var title = session.Title != null
+                ? CurrentFor(session.Title)
+                : LibrarySnapshot().FirstOrDefault(t =>
+                    string.Equals(t.FolderPath, session.FolderPath, StringComparison.OrdinalIgnoreCase));
+            string display = title?.DisplayTitle ?? Path.GetFileNameWithoutExtension(session.FilePath);
+            string folderPath = !string.IsNullOrEmpty(session.FolderPath) ? session.FolderPath : title?.FolderPath ?? string.Empty;
+
+            var item = new WatchedItem
+            {
+                FilePath = session.FilePath,
+                FolderPath = folderPath,
+                TmdbId = title?.TmdbId ?? session.Title?.TmdbId,
+                MediaType = title?.TmdbMediaType ?? session.Title?.TmdbMediaType ?? string.Empty,
+                Title = display,
+                Type = title?.Type ?? session.Title?.Type ?? "Movie",
+                Season = session.Season,
+                Episode = session.Episode,
+                FinishedAt = DateTime.UtcNow,
+                DurationSeconds = session.DurationSeconds.HasValue ? (int)session.DurationSeconds.Value : null,
+                WatchedSeconds = (int)session.MaxPositionSeconds,
+            };
+
+            await _db.RecordWatchedAsync(item);
+            _watchedFiles.Add(session.FilePath);
+
+            // Finished watching removes it from Watch Later (both key shapes).
+            if (!string.IsNullOrEmpty(folderPath))
+                await _db.RemoveWatchLaterAsync(WatchLaterItem.KeyForOwned(folderPath));
+            if (item.TmdbId.HasValue && !string.IsNullOrEmpty(item.MediaType))
+                await _db.RemoveWatchLaterAsync(WatchLaterItem.KeyForCandidate(item.MediaType, item.TmdbId.Value));
+
+            bool seriesCompleted = false;
+            if (title != null && title.Type == "Series" && _scanner != null)
+            {
+                try
+                {
+                    var episodes = await _scanner.EnumerateEpisodesAsync(title);
+                    seriesCompleted = episodes.Count > 0 && episodes.All(ep => _watchedFiles.Contains(ep.FilePath));
+                }
+                catch { }
+            }
+
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher != null)
+            {
+                await dispatcher.InvokeAsync(() =>
+                {
+                    if (title != null)
+                    {
+                        if (title.Type == "Series")
+                        {
+                            title.HasWatchedEpisode = true;
+                            if (seriesCompleted) title.IsWatched = true;
+                        }
+                        else
+                        {
+                            title.IsWatched = true;
+                        }
+                        title.RefreshComputed();
+                    }
+                    StatusText = $"Finished watching '{display}' ✓ marked watched";
+                    if (Browse.HideWatched) Browse.ApplyFilters();
+                });
+            }
+
+            _ = Home.RefreshAsync();
+            _ = WatchLater.RefreshAsync();
+        }
+
+        private async Task LoadWatchedFlagsAsync()
+        {
+            if (_db == null || _scanner == null) return;
+            var entries = await _db.GetWatchedAsync();
+            _watchedFiles = new HashSet<string>(
+                entries.Select(e => e.FilePath).Where(f => !string.IsNullOrEmpty(f)),
+                StringComparer.OrdinalIgnoreCase);
+            var folders = new HashSet<string>(
+                entries.Select(e => e.FolderPath).Where(f => !string.IsNullOrEmpty(f)),
+                StringComparer.OrdinalIgnoreCase);
+
+            foreach (var t in LibrarySnapshot())
+            {
+                if (!folders.Contains(t.FolderPath)) continue;
+                bool completed = false;
+                if (t.Type == "Series")
+                {
+                    try
+                    {
+                        var episodes = await _scanner.EnumerateEpisodesAsync(t);
+                        completed = episodes.Count > 0 && episodes.All(ep => _watchedFiles.Contains(ep.FilePath));
+                    }
+                    catch { }
+                }
+                var title = t;
+                await Application.Current.Dispatcher.InvokeAsync(() =>
+                {
+                    if (title.Type == "Series")
+                    {
+                        title.HasWatchedEpisode = true;
+                        if (completed) title.IsWatched = true;
+                    }
+                    else
+                    {
+                        title.IsWatched = true;
+                    }
+                    title.RefreshComputed();
+                });
+            }
+        }
+
         public async Task LoadPosterAsync(LibraryTitle title)
         {
             if (_posters == null || title == null) return;
@@ -493,10 +678,10 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         {
             double offset = CurrentView switch
             {
-                HomeViewModel h => h.ScrollOffset,
-                BrowseViewModel b => b.ScrollOffset,
-                WatchLaterViewModel w => w.ScrollOffset,
-                DetailViewModel d => d.ScrollOffset,
+                HomeViewModel h => h.PendingScrollOffset > 0 ? h.PendingScrollOffset : h.ScrollOffset,
+                BrowseViewModel b => b.PendingScrollOffset > 0 ? b.PendingScrollOffset : b.ScrollOffset,
+                WatchLaterViewModel w => w.PendingScrollOffset > 0 ? w.PendingScrollOffset : w.ScrollOffset,
+                DetailViewModel d => d.PendingScrollOffset > 0 ? d.PendingScrollOffset : d.ScrollOffset,
                 _ => 0,
             };
             LibraryTitle? detailTitle = CurrentView is DetailViewModel dvm ? dvm.Title : null;
@@ -537,18 +722,18 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                 switch (entry.View)
                 {
                     case HomeViewModel home:
-                        home.ScrollOffset = entry.ScrollOffset;
+                        home.PendingScrollOffset = entry.ScrollOffset;
                         break;
                     case BrowseViewModel browse:
-                        browse.ScrollOffset = entry.ScrollOffset;
+                        browse.PendingScrollOffset = entry.ScrollOffset;
                         break;
                     case WatchLaterViewModel watchLater:
-                        watchLater.ScrollOffset = entry.ScrollOffset;
+                        watchLater.PendingScrollOffset = entry.ScrollOffset;
                         _ = watchLater.RefreshAsync();
                         break;
                     case DetailViewModel detail:
                         if (entry.DetailTitle != null)
-                            _ = OpenDetailSafeAsync(() => detail.LoadAsync(entry.DetailTitle));
+                            _ = OpenDetailSafeAsync(() => detail.LoadAsync(entry.DetailTitle, restoreOffset: entry.ScrollOffset));
                         break;
                 }
             }

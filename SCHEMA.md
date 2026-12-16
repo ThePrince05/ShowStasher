@@ -152,6 +152,9 @@ LibraryIndex(FolderPath PK, RootPath, LookupKey, Type, Title, Year, ScannedAt)
 PlaybackHistory(Id PK, FolderPath, FilePath, PlayedAt)  -- drives "Continue watching"
 WatchLater(Key PK, FolderPath, TmdbId, MediaType, Title, Year, Type, PosterUrl, AddedAt)
   -- Key is "path:<folder>" for library titles, "tmdb:<movie|tv>:<id>" for candidates
+WatchedHistory(FilePath PK, FolderPath, TmdbId, MediaType, Title, Type, Season, Episode,
+  FinishedAt, DurationSeconds, WatchedSeconds)  -- MPC-HC finished-watch records
+LibraryIndex.Resolution (added by migration)      -- best filename resolution tag per title
 ```
 
 Viewer `Settings` keys: `ViewerMoviesPath` (default `E:\Movies`),
@@ -204,8 +207,34 @@ placeholder (`Assets/Images/placeholder.png`) until then.
   — including detail→detail via "More like this") pushes the current entry first;
   the detail page's Back button pops it via `GoBackCommand` (falling back to Home
   only when the stack is empty). Home/Browse/WatchLater views restore their
-  `ScrollOffset` on `Loaded` and record it on `ScrollChanged`; Detail captures its
-  offset into the entry but a revisited title opens at the top.
+  `ScrollOffset` on `ScrollChanged` (suspended while a restore is pending) and a
+  `PendingScrollOffset` set by GoBack — including for Detail titles via
+  `LoadAsync(restoreOffset:)` — which each view retries on `LayoutUpdated` until
+  reachable, since content (posters/episodes) grows asynchronously after load.
+- **Loading screen**: full-window overlay (viewer logo, wordmark, MahApps
+  `ProgressRing`, live `StatusText`) shown while `MainViewModel.IsLoading` — i.e.
+  until the initial scan + cache paint completes — then faded out by
+  `MainWindow` code-behind. Enrichment continues behind it (footer progress).
+- **Poster scaling**: card metrics are application resources (`PosterCardWidth`
+  150–300, height = ×1.5, title/meta font sizes) recomputed from window width in
+  `MainWindow.OnSizeChanged` (`width/8.5`, clamped) and consumed via
+  `DynamicResource` in the card templates — big posters on big TVs, unchanged
+  150px layout on laptop widths. Poster decode width is 320px.
+- **4K labelling**: `LibraryScanner.DetectResolution` tags file names
+  (2160p/4K/UHD → "4K", then 1080p/720p/480p); the best tag per title is stored on
+  `LibraryTitle.ResolutionLabel` (persisted in `LibraryIndex.Resolution`, shown in
+  `MetaLine`) with a "4K" badge on cards when applicable, and per-episode labels on
+  the Detail episode list. Season picker items read "Season N" via an
+  `ItemTemplate` (`StringFormat='Season {0}'`) over the raw int list.
+- **MPC-HC watch tracking**: `PlaybackTrackerService` polls MPC-HC's localhost web
+  interface (`variables.json`, falling back to `variables.html`; parsers in
+  `MpcStatusParser` tolerate fork differences in field names/units/state encoding)
+  every 2s when `ViewerTrackMpcHc` is on (Settings toggle, default on). A session
+  ending at ≥85% watched (or ≤3 min left) records `WatchedHistory`, badges the
+  title/episode ("WATCHED ✓" / "STARTED ✓"), feeds the Home "Finished watching"
+  rail, honours the Browse "Hide watched" filter, and removes the title from
+  Watch Later. Requires MPC-HC's web interface enabled (Options → Player,
+  port 13579); silently inert otherwise.
 - **Window placement**: first run sizes to 92% of `SystemParameters.WorkArea` centred
   (a fixed 1420×880 at >100% scaling overflows the screen and pushes the caption
   buttons off-edge). Position/size/maximised are persisted (`ViewerWindow*` settings,
@@ -280,6 +309,10 @@ placeholder (`Assets/Images/placeholder.png`) until then.
       launches from the shortcut with the correct icon (shell-icon extraction at
       16px/32px). Win11 taskbar pin itself needs the one-time right-click on the
       running app's taskbar icon (no programmatic verb exists).
+- [x] Loading overlay, scale-aware poster sizes (150–300px by window width),
+      4K/resolution badges from file names, "Season N" picker labels, detail-page
+      scroll restore in the back-stack, and MPC-HC finished-watch tracking
+      (fake-localhost-server verified end-to-end; test row cleaned up afterwards).
 - [x] Expanded filters (rating / decade / language / Anime-only / Popular sort),
       TMDb detail schema v2 (language, origin countries, keywords, vote count,
       popularity) with background backfill, expanded recommendations (genre-seeded

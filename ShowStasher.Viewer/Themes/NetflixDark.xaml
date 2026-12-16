@@ -272,9 +272,9 @@
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Button.Template>
-            <StackPanel Width="150">
+            <StackPanel Width="{DynamicResource PosterCardWidth}">
                 <Grid>
-                    <Border Width="150" Height="225" CornerRadius="10" Background="{StaticResource NdCard}"
+                    <Border Width="{DynamicResource PosterCardWidth}" Height="{DynamicResource PosterCardHeight}" CornerRadius="10" Background="{StaticResource NdCard}"
                             BorderBrush="{StaticResource NdBorder}" BorderThickness="1" ClipToBounds="True">
                         <Image Source="{Binding PosterImage}" Stretch="UniformToFill" />
                     </Border>
@@ -287,15 +287,25 @@
                             Visibility="{Binding HasRating, Converter={StaticResource BoolToVisibility}}">
                         <TextBlock Text="{Binding RatingText}" Foreground="{StaticResource NdSuccess}" FontFamily="Inter" FontSize="10" FontWeight="Bold" />
                     </Border>
+                    <StackPanel HorizontalAlignment="Right" VerticalAlignment="Top" Margin="10">
+                        <Border HorizontalAlignment="Right" CornerRadius="10" Background="{StaticResource NdAccent}" Padding="7,2" Margin="0,0,0,4"
+                                Visibility="{Binding Has4K, Converter={StaticResource BoolToVisibility}}">
+                            <TextBlock Text="4K" Foreground="White" FontFamily="Inter" FontSize="10" FontWeight="Bold" />
+                        </Border>
+                        <Border HorizontalAlignment="Right" CornerRadius="10" Background="#CC065F46" Padding="7,2"
+                                Visibility="{Binding WatchedBadgeText, Converter={StaticResource StringNotEmptyToVisibility}}">
+                            <TextBlock Text="{Binding WatchedBadgeText}" Foreground="White" FontFamily="Inter" FontSize="9" FontWeight="Bold" />
+                        </Border>
+                    </StackPanel>
                     <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="10" CornerRadius="10"
                             Background="#CC111827" Padding="7,2"
                             Visibility="{Binding IsMatched, Converter={StaticResource InverseBoolToVisibility}}">
                         <TextBlock Text="no artwork match" Foreground="{StaticResource NdDim}" FontFamily="Inter" FontSize="9" />
                     </Border>
                 </Grid>
-                <TextBlock Text="{Binding DisplayTitle}" Foreground="{StaticResource NdText}" FontFamily="Inter" FontSize="13" FontWeight="Bold"
+                <TextBlock Text="{Binding DisplayTitle}" Foreground="{StaticResource NdText}" FontFamily="Inter" FontSize="{DynamicResource PosterCardTitleFont}" FontWeight="Bold"
                            Margin="2,6,2,0" TextTrimming="CharacterEllipsis" MaxHeight="34" />
-                <TextBlock Text="{Binding MetaLine}" Foreground="{StaticResource NdMuted}" FontFamily="Inter" FontSize="11" Margin="2,1,2,0"
+                <TextBlock Text="{Binding MetaLine}" Foreground="{StaticResource NdMuted}" FontFamily="Inter" FontSize="{DynamicResource PosterCardMetaFont}" Margin="2,1,2,0"
                            TextTrimming="CharacterEllipsis" />
             </StackPanel>
         </Button>
@@ -318,9 +328,9 @@
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Button.Template>
-            <StackPanel Width="150">
+            <StackPanel Width="{DynamicResource PosterCardWidth}">
                 <Grid>
-                    <Border Width="150" Height="225" CornerRadius="10" Background="{StaticResource NdCard}"
+                    <Border Width="{DynamicResource PosterCardWidth}" Height="{DynamicResource PosterCardHeight}" CornerRadius="10" Background="{StaticResource NdCard}"
                             BorderBrush="{StaticResource NdBorder}" BorderThickness="1" ClipToBounds="True" Opacity="0.82">
                         <Image Source="{Binding PosterImage}" Stretch="UniformToFill" />
                     </Border>
@@ -338,9 +348,9 @@
                         <TextBlock Text="{Binding RatingText}" Foreground="{StaticResource NdSuccess}" FontFamily="Inter" FontSize="10" FontWeight="Bold" />
                     </Border>
                 </Grid>
-                <TextBlock Text="{Binding DisplayTitle}" Foreground="{StaticResource NdText}" FontFamily="Inter" FontSize="13" FontWeight="Bold"
+                <TextBlock Text="{Binding DisplayTitle}" Foreground="{StaticResource NdText}" FontFamily="Inter" FontSize="{DynamicResource PosterCardTitleFont}" FontWeight="Bold"
                            Margin="2,6,2,0" TextTrimming="CharacterEllipsis" MaxHeight="34" />
-                <TextBlock Text="{Binding MetaLine}" Foreground="{StaticResource NdMuted}" FontFamily="Inter" FontSize="11" Margin="2,1,2,0"
+                <TextBlock Text="{Binding MetaLine}" Foreground="{StaticResource NdMuted}" FontFamily="Inter" FontSize="{DynamicResource PosterCardMetaFont}" Margin="2,1,2,0"
                            TextTrimming="CharacterEllipsis" />
             </StackPanel>
         </Button>

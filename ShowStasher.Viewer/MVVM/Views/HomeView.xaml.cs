@@ -12,15 +12,38 @@ namespace ShowStasher.Viewer.MVVM.Views
         public HomeView() => InitializeComponent();
 
         // Restore/remember scroll position across navigation (Back button).
+        // Content can still be growing during restore (posters/rails loading),
+        // so retry on layout passes until the target offset is reachable.
+        private int _restoreAttempts;
+
         private void OnLoaded(object sender, RoutedEventArgs e)
         {
-            if (DataContext is HomeViewModel vm && vm.ScrollOffset > 0)
-                HomeScroller.ScrollToVerticalOffset(vm.ScrollOffset);
+            if (DataContext is HomeViewModel vm && vm.PendingScrollOffset > 0)
+            {
+                _restoreAttempts = 0;
+                LayoutUpdated += OnLayoutUpdatedRestore;
+            }
+        }
+
+        private void OnLayoutUpdatedRestore(object? sender, EventArgs e)
+        {
+            if (DataContext is not HomeViewModel vm || vm.PendingScrollOffset <= 0)
+            {
+                LayoutUpdated -= OnLayoutUpdatedRestore;
+                return;
+            }
+            HomeScroller.ScrollToVerticalOffset(vm.PendingScrollOffset);
+            if (Math.Abs(HomeScroller.VerticalOffset - vm.PendingScrollOffset) < 1 || ++_restoreAttempts > 300)
+            {
+                vm.ScrollOffset = HomeScroller.VerticalOffset;
+                vm.PendingScrollOffset = 0;
+                LayoutUpdated -= OnLayoutUpdatedRestore;
+            }
         }
 
         private void OnScrollChanged(object sender, ScrollChangedEventArgs e)
         {
-            if (DataContext is HomeViewModel vm)
+            if (DataContext is HomeViewModel vm && vm.PendingScrollOffset <= 0)
                 vm.ScrollOffset = e.VerticalOffset;
         }
 

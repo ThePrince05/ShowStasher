@@ -47,6 +47,8 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         [ObservableProperty] private bool _isInWatchLater;
         [ObservableProperty] private double _scrollOffset;
 
+        public double PendingScrollOffset { get; set; }
+
         public string WatchLaterButtonText => IsInWatchLater ? "✓ In Watch Later" : "＋ Watch Later";
 
         partial void OnIsInWatchLaterChanged(bool value) => OnPropertyChanged(nameof(WatchLaterButtonText));
@@ -202,7 +204,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
             return LoadAsync(title);
         }
 
-        public async Task LoadAsync(LibraryTitle title, bool force = false)
+        public async Task LoadAsync(LibraryTitle title, bool force = false, double restoreOffset = 0)
         {
             _loadCts?.Cancel();
             _loadCts = new CancellationTokenSource();
@@ -219,6 +221,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
 
             Title = title;
             ScrollOffset = 0;
+            PendingScrollOffset = restoreOffset;
 
             try
             {
@@ -260,6 +263,8 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         {
             // Episodes from disk.
             var episodes = await _owner.Scanner.EnumerateEpisodesAsync(title);
+            foreach (var ep in episodes)
+                ep.IsWatched = _owner.IsFileWatched(ep.FilePath);
             _allEpisodes = episodes;
 
             await Application.Current.Dispatcher.InvokeAsync(() =>

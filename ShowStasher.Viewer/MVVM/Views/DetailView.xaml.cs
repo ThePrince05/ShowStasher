@@ -11,11 +11,38 @@ namespace ShowStasher.Viewer.MVVM.Views
     {
         public DetailView() => InitializeComponent();
 
-        // Capture only: returning to a detail title starts at the top, but the
-        // outgoing title's offset is recorded in the back-stack entry.
+        // Scroll restore for Back navigation: retry on layout passes until the
+        // target offset is reachable (episodes/cast sections load async).
+        private int _restoreAttempts;
+
+        private void OnLoaded(object sender, RoutedEventArgs e)
+        {
+            if (DataContext is DetailViewModel vm && vm.PendingScrollOffset > 0)
+            {
+                _restoreAttempts = 0;
+                LayoutUpdated += OnLayoutUpdatedRestore;
+            }
+        }
+
+        private void OnLayoutUpdatedRestore(object? sender, EventArgs e)
+        {
+            if (DataContext is not DetailViewModel vm || vm.PendingScrollOffset <= 0)
+            {
+                LayoutUpdated -= OnLayoutUpdatedRestore;
+                return;
+            }
+            DetailScroller.ScrollToVerticalOffset(vm.PendingScrollOffset);
+            if (Math.Abs(DetailScroller.VerticalOffset - vm.PendingScrollOffset) < 1 || ++_restoreAttempts > 300)
+            {
+                vm.ScrollOffset = DetailScroller.VerticalOffset;
+                vm.PendingScrollOffset = 0;
+                LayoutUpdated -= OnLayoutUpdatedRestore;
+            }
+        }
+
         private void OnScrollChanged(object sender, ScrollChangedEventArgs e)
         {
-            if (DataContext is DetailViewModel vm)
+            if (DataContext is DetailViewModel vm && vm.PendingScrollOffset <= 0)
                 vm.ScrollOffset = e.VerticalOffset;
         }
 

@@ -87,8 +87,31 @@ namespace ShowStasher.Viewer.Services
             CREATE TABLE IF NOT EXISTS WatchLater (
                 Key TEXT PRIMARY KEY, FolderPath TEXT, TmdbId INTEGER, MediaType TEXT,
                 Title TEXT, Year INTEGER, Type TEXT, PosterUrl TEXT, AddedAt TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS WatchedHistory (
+                FilePath TEXT PRIMARY KEY, FolderPath TEXT, TmdbId INTEGER, MediaType TEXT,
+                Title TEXT, Type TEXT, Season INTEGER, Episode INTEGER,
+                FinishedAt TEXT NOT NULL, DurationSeconds INTEGER, WatchedSeconds INTEGER);
             ";
             cmd.ExecuteNonQuery();
+
+            // Migration: LibraryIndex.Resolution (4K labelling) on existing DBs.
+            var inspect = connection.CreateCommand();
+            inspect.CommandText = "PRAGMA table_info(LibraryIndex);";
+            bool hasResolution = false;
+            using (var cols = inspect.ExecuteReader())
+            {
+                while (cols.Read())
+                {
+                    if (string.Equals(cols.GetString(1), "Resolution", StringComparison.OrdinalIgnoreCase))
+                        hasResolution = true;
+                }
+            }
+            if (!hasResolution)
+            {
+                var alter = connection.CreateCommand();
+                alter.CommandText = "ALTER TABLE LibraryIndex ADD COLUMN Resolution TEXT;";
+                alter.ExecuteNonQuery();
+            }
         }
 
         private SqliteConnection OpenConnection()
@@ -348,14 +371,15 @@ namespace ShowStasher.Viewer.Services
                     cmd.Transaction = tx;
                     cmd.CommandText = @"
                         INSERT OR REPLACE INTO LibraryIndex
-                        (FolderPath, RootPath, LookupKey, Type, Title, Year, ScannedAt)
-                        VALUES (@folder, @root, @key, @type, @title, @year, @now)";
+                        (FolderPath, RootPath, LookupKey, Type, Title, Year, ScannedAt, Resolution)
+                        VALUES (@folder, @root, @key, @type, @title, @year, @now, @res)";
                     cmd.Parameters.AddWithValue("@folder", t.FolderPath);
                     cmd.Parameters.AddWithValue("@root", t.RootPath);
                     cmd.Parameters.AddWithValue("@key", t.LookupKey);
                     cmd.Parameters.AddWithValue("@type", t.Type);
                     cmd.Parameters.AddWithValue("@title", t.ParsedTitleOrFolder());
                     cmd.Parameters.AddWithValue("@year", t.ParsedYear ?? t.Year ?? (object)DBNull.Value);
+                    cmd.Parameters.AddWithValue("@res", string.IsNullOrWhiteSpace(t.ResolutionLabel) ? (object)DBNull.Value : t.ResolutionLabel);
                     cmd.Parameters.AddWithValue("@now", now);
                     cmd.ExecuteNonQuery();
                 }
@@ -371,7 +395,7 @@ namespace ShowStasher.Viewer.Services
             {
                 using var connection = OpenConnection();
                 var command = connection.CreateCommand();
-                command.CommandText = "SELECT FolderPath, RootPath, LookupKey, Type, Title, Year FROM LibraryIndex ORDER BY Title";
+                command.CommandText = "SELECT FolderPath, RootPath, LookupKey, Type, Title, Year, Resolution FROM LibraryIndex ORDER BY Title";
                 using var reader = await command.ExecuteReaderAsync();
                 while (await reader.ReadAsync())
                 {
@@ -387,6 +411,7 @@ namespace ShowStasher.Viewer.Services
                         Title = reader.IsDBNull(4) ? Path.GetFileName(folder) : reader.GetString(4),
                         ParsedTitle = reader.IsDBNull(4) ? Path.GetFileName(folder) : reader.GetString(4),
                         Year = reader.IsDBNull(5) ? null : reader.GetInt32(5),
+                        ResolutionLabel = reader.FieldCount > 6 && !reader.IsDBNull(6) ? reader.GetString(6) : string.Empty,
                     };
                     title.ParsedYear = title.Year;
                     results.Add(title);
@@ -394,6 +419,70 @@ namespace ShowStasher.Viewer.Services
             }
             catch (Exception ex) { _log($"DB library index load failed: {ex.Message}", "WARN"); }
             return results;
+        }
+
+        // ---------------- Watched history (MPC-HC tracking) ----------------
+        public async Task<List<WatchedItem>> GetWatchedAsync()
+        {
+            var results = new List<WatchedItem>();
+            try
+            {
+                using var connection = OpenConnection();
+                var command = connection.CreateCommand();
+                command.CommandText = @"
+                    SELECT FilePath, FolderPath, TmdbId, MediaType, Title, Type, Season, Episode,
+                           FinishedAt, DurationSeconds, WatchedSeconds
+                    FROM WatchedHistory ORDER BY FinishedAt DESC";
+                using var reader = await command.ExecuteReaderAsync();
+                while (await reader.ReadAsync())
+                {
+                    results.Add(new WatchedItem
+                    {
+                        FilePath = reader.IsDBNull(0) ? string.Empty : reader.GetString(0),
+                        FolderPath = reader.IsDBNull(1) ? string.Empty : reader.GetString(1),
+                        TmdbId = reader.IsDBNull(2) ? null : reader.GetInt32(2),
+                        MediaType = reader.IsDBNull(3) ? string.Empty : reader.GetString(3),
+                        Title = reader.IsDBNull(4) ? string.Empty : reader.GetString(4),
+                        Type = reader.IsDBNull(5) ? string.Empty : reader.GetString(5),
+                        Season = reader.IsDBNull(6) ? null : reader.GetInt32(6),
+                        Episode = reader.IsDBNull(7) ? null : reader.GetInt32(7),
+                        FinishedAt = reader.IsDBNull(8) || !DateTime.TryParse(reader.GetString(8), out var fin) ? DateTime.MinValue : fin,
+                        DurationSeconds = reader.IsDBNull(9) ? null : reader.GetInt32(9),
+                        WatchedSeconds = reader.IsDBNull(10) ? null : reader.GetInt32(10),
+                    });
+                }
+            }
+            catch (Exception ex) { _log($"DB watched load failed: {ex.Message}", "WARN"); }
+            return results;
+        }
+
+        public async Task RecordWatchedAsync(WatchedItem item)
+        {
+            if (string.IsNullOrWhiteSpace(item.FilePath)) return;
+            try
+            {
+                using var connection = OpenConnection();
+                var command = connection.CreateCommand();
+                command.CommandText = @"
+                    INSERT OR REPLACE INTO WatchedHistory
+                    (FilePath, FolderPath, TmdbId, MediaType, Title, Type, Season, Episode,
+                     FinishedAt, DurationSeconds, WatchedSeconds)
+                    VALUES (@file, @folder, @tmdb, @mt, @title, @type, @season, @ep,
+                            @finished, @duration, @watched)";
+                command.Parameters.AddWithValue("@file", item.FilePath);
+                command.Parameters.AddWithValue("@folder", string.IsNullOrEmpty(item.FolderPath) ? (object)DBNull.Value : item.FolderPath);
+                command.Parameters.AddWithValue("@tmdb", item.TmdbId ?? (object)DBNull.Value);
+                command.Parameters.AddWithValue("@mt", string.IsNullOrEmpty(item.MediaType) ? (object)DBNull.Value : item.MediaType);
+                command.Parameters.AddWithValue("@title", item.Title ?? (object)DBNull.Value);
+                command.Parameters.AddWithValue("@type", string.IsNullOrEmpty(item.Type) ? (object)DBNull.Value : item.Type);
+                command.Parameters.AddWithValue("@season", item.Season ?? (object)DBNull.Value);
+                command.Parameters.AddWithValue("@ep", item.Episode ?? (object)DBNull.Value);
+                command.Parameters.AddWithValue("@finished", (item.FinishedAt == DateTime.MinValue ? DateTime.UtcNow : item.FinishedAt).ToString("o"));
+                command.Parameters.AddWithValue("@duration", item.DurationSeconds ?? (object)DBNull.Value);
+                command.Parameters.AddWithValue("@watched", item.WatchedSeconds ?? (object)DBNull.Value);
+                await command.ExecuteNonQueryAsync();
+            }
+            catch (Exception ex) { _log($"DB watched record failed: {ex.Message}", "WARN"); }
         }
 
         // ---------------- Playback history ----------------
