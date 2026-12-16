@@ -234,7 +234,12 @@ placeholder (`Assets/Images/placeholder.png`) until then.
   title/episode ("WATCHED ✓" / "STARTED ✓"), feeds the Home "Finished watching"
   rail, honours the Browse "Hide watched" filter, and removes the title from
   Watch Later. Requires MPC-HC's web interface enabled (Options → Player,
-  port 13579); silently inert otherwise.
+  port 13579); silently inert otherwise. Settings shows a live
+  `MpcStatusText` connection readout. On finish the file's `PlaybackHistory`
+  rows are deleted and Home's Continue Watching excludes finished movies
+  (belt-and-braces with the deletion), so a finished title never lingers there;
+  unfinished series stay (only complete series leave). Parser fallbacks cover
+  MPC-BE-style nested `data` JSON and file paths only present in page markup.
 - **Window placement**: first run sizes to 92% of `SystemParameters.WorkArea` centred
   (a fixed 1420×880 at >100% scaling overflows the screen and pushes the caption
   buttons off-edge). Position/size/maximised are persisted (`ViewerWindow*` settings,
@@ -309,6 +314,10 @@ placeholder (`Assets/Images/placeholder.png`) until then.
       launches from the shortcut with the correct icon (shell-icon extraction at
       16px/32px). Win11 taskbar pin itself needs the one-time right-click on the
       running app's taskbar icon (no programmatic verb exists).
+- [x] Fixed finished titles lingering in Continue Watching (history rows deleted
+      on finish + refresh-time exclusion; Settings now shows live MPC connection
+      status). Verified with an HTML-format fake MPC server: finish recorded,
+      PlaybackHistory row removed, card moved to Finished watching with 4K badge.
 - [x] Loading overlay, scale-aware poster sizes (150–300px by window width),
       4K/resolution badges from file names, "Season N" picker labels, detail-page
       scroll restore in the back-stack, and MPC-HC finished-watch tracking

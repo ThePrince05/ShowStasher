@@ -482,11 +482,29 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
 
         private void StopMpcTimer() => _mpcTimer?.Stop();
 
+        /// <summary>Live MPC-HC connection state shown in Settings (diagnoses "tracking not working").</summary>
+        [ObservableProperty] private string _mpcStatusText = "MPC-HC: not checked yet";
+
         private async void OnMpcTick(object? sender, EventArgs e)
         {
             if (_mpcPolling || _mpcTracker == null) return;
             _mpcPolling = true;
-            try { await _mpcTracker.PollOnceAsync(_enrichCts?.Token ?? default); }
+            try
+            {
+                var status = await _mpcTracker.PollOnceAsync(_enrichCts?.Token ?? default);
+                string text;
+                if (status == null)
+                    text = "MPC-HC: not connected — open MPC-HC with the web interface enabled (Options > Player, port 13579).";
+                else if (status.State == 0)
+                    text = "MPC-HC: connected (stopped).";
+                else
+                {
+                    string stateLabel = status.State == 1 ? "paused" : "playing";
+                    string file = string.IsNullOrWhiteSpace(status.FilePath) ? "" : $" — {Path.GetFileName(status.FilePath)}";
+                    text = $"MPC-HC: connected ({stateLabel}{file}).";
+                }
+                if (MpcStatusText != text) MpcStatusText = text;
+            }
             catch (OperationCanceledException) { }
             catch (Exception ex) { Log($"MPC-HC poll failed: {ex.Message}", "WARN"); }
             finally { _mpcPolling = false; }
@@ -520,6 +538,8 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
 
             await _db.RecordWatchedAsync(item);
             _watchedFiles.Add(session.FilePath);
+            // A finished watch must leave Continue Watching immediately.
+            await _db.DeletePlaybackHistoryAsync(session.FilePath);
 
             // Finished watching removes it from Watch Later (both key shapes).
             if (!string.IsNullOrEmpty(folderPath))

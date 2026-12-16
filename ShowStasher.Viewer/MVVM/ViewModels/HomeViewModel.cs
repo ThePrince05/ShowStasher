@@ -165,12 +165,21 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                 foreach (var item in TrendingNotOwned.ToList())
                     _ = LoadCandidatePosterAsync(item);
 
+                // Finished-watch records first: a finished title must leave
+                // Continue Watching even if its Play-click history row remains.
+                var watchedEntries = await _owner.Db.GetWatchedAsync();
+                var watchedMovieFolders = new HashSet<string>(
+                    watchedEntries.Where(e => e.Type == "Movie").Select(e => e.FolderPath),
+                    StringComparer.OrdinalIgnoreCase);
+
                 // Continue watching (playback history -> folders still on disk)
                 var folders = await _owner.Db.GetContinueWatchingFoldersAsync();
                 var byFolder = library.ToDictionary(t => t.FolderPath, StringComparer.OrdinalIgnoreCase);
                 var continueWatching = folders
                     .Where(byFolder.ContainsKey)
                     .Select(f => byFolder[f])
+                    .Where(t => !t.IsWatched &&
+                                !(t.Type == "Movie" && watchedMovieFolders.Contains(t.FolderPath)))
                     .Take(18)
                     .ToList();
                 await Application.Current.Dispatcher.InvokeAsync(() =>
@@ -191,7 +200,6 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                 _owner.RequestPosters(wlResolved.Select(r => r.Title).ToList());
 
                 // Finished-watching row (MPC-HC tracked), most recent first.
-                var watchedEntries = await _owner.Db.GetWatchedAsync();
                 var watchedByFolder = library
                     .GroupBy(t => t.FolderPath, StringComparer.OrdinalIgnoreCase)
                     .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);

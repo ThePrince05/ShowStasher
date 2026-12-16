@@ -46,6 +46,27 @@ namespace ShowStasher.Viewer.Tests
             Assert.Equal(@"E:\TV Series\B\Show\Season 1\01 - Pilot.mkv", status.FilePath);
         }
 
+        [Fact]
+        public void ParseJson_NestedDataObject()
+        {
+            var status = MpcStatusParser.ParseJson(
+                "{\"data\":{\"state\":\"playing\",\"filepath\":\"E:\\\\Movies\\\\X\\\\X.mkv\",\"position\":120,\"duration\":600}}");
+            Assert.NotNull(status);
+            Assert.Equal(2, status.State);
+            Assert.Equal(120, status.PositionSeconds);
+        }
+
+        [Fact]
+        public void ParseHtml_FilePathOnlyInMarkup()
+        {
+            string html = "<html><body><span>E:\\Movies\\A\\Alpha (2018)\\Alpha.2018.2160p.mkv</span>" +
+                          "<script>var state = 2; var percent = 42;</script></body></html>";
+            var status = MpcStatusParser.ParseHtml(html);
+            Assert.NotNull(status);
+            Assert.Equal(2, status.State);
+            Assert.Equal(@"E:\Movies\A\Alpha (2018)\Alpha.2018.2160p.mkv", status.FilePath);
+        }
+
         [Theory]
         [InlineData("1:02:03", 3723)]
         [InlineData("5400000", 5400)]   // milliseconds

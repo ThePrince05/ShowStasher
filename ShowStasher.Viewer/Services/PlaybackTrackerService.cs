@@ -36,6 +36,8 @@ namespace ShowStasher.Viewer.Services
             try
             {
                 var obj = JObject.Parse(body);
+                // Some forks nest the payload under a "data" object.
+                if (obj["data"] is JObject nested) obj = nested;
                 var fields = new Dictionary<string, JToken>(StringComparer.OrdinalIgnoreCase);
                 foreach (var prop in obj.Properties())
                     fields[prop.Name] = prop.Value;
@@ -83,6 +85,13 @@ namespace ShowStasher.Viewer.Services
                 double.TryParse(pctRaw, NumberStyles.Any, CultureInfo.InvariantCulture, out double pct))
             {
                 status.PositionSeconds = status.DurationSeconds.Value * (pct > 1 ? pct / 100.0 : pct);
+            }
+            if (string.IsNullOrWhiteSpace(status.FilePath))
+            {
+                // Fallback: some builds only embed the path in page text/markup.
+                var pathMatch = Regex.Match(body, @"[A-Za-z]:\\[^""<>\r\n]+\.(?:mkv|mp4|avi|mov|wmv|m4v|ts|mpg|mpeg|webm)", RegexOptions.IgnoreCase);
+                if (pathMatch.Success)
+                    status.FilePath = UnescapeJs(pathMatch.Value);
             }
             return status.FilePath == null && status.State == null ? null : status;
         }
@@ -249,7 +258,8 @@ namespace ShowStasher.Viewer.Services
 
         public PlaybackSession? CurrentSession => _session;
 
-        public async Task PollOnceAsync(CancellationToken ct = default)
+        /// <summary>Polls once; returns the raw status (null when MPC-HC is unreachable).</summary>
+        public async Task<MpcStatus?> PollOnceAsync(CancellationToken ct = default)
         {
             MpcStatus? status;
             try { status = await _mpc.GetStatusAsync(ct).ConfigureAwait(false); }
@@ -258,7 +268,7 @@ namespace ShowStasher.Viewer.Services
             if (status == null || string.IsNullOrWhiteSpace(status.FilePath) || status.State == 0)
             {
                 await EndSessionAsync().ConfigureAwait(false);
-                return;
+                return status;
             }
 
             if (_session == null || !string.Equals(_session.FilePath, status.FilePath, StringComparison.OrdinalIgnoreCase))
@@ -276,6 +286,7 @@ namespace ShowStasher.Viewer.Services
                 if (status.DurationSeconds.HasValue)
                     _session.DurationSeconds = status.DurationSeconds.Value;
             }
+            return status;
         }
 
         private PlaybackSession? StartSession(string filePath)

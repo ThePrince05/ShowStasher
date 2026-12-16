@@ -485,6 +485,21 @@ namespace ShowStasher.Viewer.Services
             catch (Exception ex) { _log($"DB watched record failed: {ex.Message}", "WARN"); }
         }
 
+        /// <summary>Removes Play-button history rows for a file (called when a watch finishes).</summary>
+        public async Task DeletePlaybackHistoryAsync(string filePath)
+        {
+            if (string.IsNullOrWhiteSpace(filePath)) return;
+            try
+            {
+                using var connection = OpenConnection();
+                var command = connection.CreateCommand();
+                command.CommandText = "DELETE FROM PlaybackHistory WHERE FilePath = @file";
+                command.Parameters.AddWithValue("@file", filePath);
+                await command.ExecuteNonQueryAsync();
+            }
+            catch (Exception ex) { _log($"DB playback-history delete failed: {ex.Message}", "WARN"); }
+        }
+
         // ---------------- Playback history ----------------
         public async Task RecordPlaybackAsync(string folderPath, string filePath)
         {
