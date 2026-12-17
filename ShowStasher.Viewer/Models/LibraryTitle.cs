@@ -26,6 +26,64 @@ namespace ShowStasher.Viewer.Models
         public int? ParsedYear { get; set; }
         public string LookupKey { get; set; } = string.Empty;
 
+        /// <summary>
+        /// Format hint derived from the FOLDER name only (stable for the life of
+        /// the folder): "animated", "live-action" or "" (unknown). Two series or
+        /// films can share a title and even a year while differing only by format
+        /// (e.g. an animated series vs its live-action remake), so the hint is
+        /// part of <see cref="IdentityKey"/> and of TMDb match scoring. It is
+        /// deliberately NOT updated from matched metadata - that would make the
+        /// identity of a folder change underneath its saved match.
+        /// </summary>
+        public string FormatHint { get; set; } = string.Empty;
+
+        /// <summary>
+        /// Discriminated identity of this folder: normalised title + type +
+        /// folder year (or "unknown") + format hint. Unlike <see cref="LookupKey"/>
+        /// alone it separates "Doctor Who (1963)" from "Doctor Who (2005)" and an
+        /// animated "Avatar" from a live-action one. Built from folder-derived
+        /// fields only (never from TMDb match results) so it stays stable.
+        /// </summary>
+        public string IdentityKey => ComputeIdentityKey(
+            !string.IsNullOrWhiteSpace(LookupKey) ? LookupKey : TitleNormalizer.Normalize(ParsedTitleOrFolder()),
+            Type, ParsedYear, FormatHint);
+
+        public static string ComputeIdentityKey(string? lookupKey, string? type, int? parsedYear, string? formatHint) =>
+            $"{(lookupKey ?? string.Empty).Trim().ToLowerInvariant()}|" +
+            $"{(type ?? string.Empty).Trim().ToLowerInvariant()}|" +
+            $"{parsedYear?.ToString() ?? "unknown"}|" +
+            $"{(string.IsNullOrWhiteSpace(formatHint) ? "any" : formatHint.Trim().ToLowerInvariant())}";
+
+        /// <summary>Detects an animated/live-action hint in a folder or file name.</summary>
+        public static string DetectFormatHint(string? text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+            string lowered = text.ToLowerInvariant().Replace('-', ' ').Replace('_', ' ');
+            if (System.Text.RegularExpressions.Regex.IsMatch(lowered, @"\blive\s+action\b")) return "live-action";
+            if (System.Text.RegularExpressions.Regex.IsMatch(lowered, @"\b(animated|animation|anime|cartoon)\b")) return "animated";
+            return string.Empty;
+        }
+
+        /// <summary>
+        /// Whether metadata stored under the shared (title+type) key may be
+        /// applied to this folder. The organiser's cache/match tables are keyed
+        /// by LookupKey+type only, so when two folders share that key (same name,
+        /// different year/format) the single stored row belongs to at most one of
+        /// them: only trust it when this folder is the only one in the group, or
+        /// when its year exactly matches the stored year.
+        /// </summary>
+        public static bool CanUseSharedMetadata(LibraryTitle? title, int? sharedYear, int duplicateGroupCount, int sameYearGroupCount = int.MaxValue)
+        {
+            if (title == null) return false;
+            if (duplicateGroupCount <= 1) return true;
+            int? folderYear = title.ParsedYear ?? title.Year;
+            if (!sharedYear.HasValue || !folderYear.HasValue) return false;
+            if (sharedYear.Value != folderYear.Value) return false;
+            // If two folders in the duplicate group share the year too (animated
+            // vs live-action twins), the year cannot tell them apart either.
+            return sameYearGroupCount <= 1;
+        }
+
         public int FileCount { get; set; }
 
         /// <summary>
@@ -93,6 +151,26 @@ namespace ShowStasher.Viewer.Models
         /// <summary>Anime = Animation genre + Japanese language/origin (western animation excluded).</summary>
         public bool IsAnime => ComputeIsAnime(Genres, OriginalLanguage, OriginCountries);
 
+        /// <summary>
+        /// "Animated" / "Live Action" label used to tell same-name titles apart
+        /// in card meta lines. An explicit folder hint wins; otherwise matched
+        /// TMDb genres decide (Animation → Animated, any other known genre →
+        /// Live Action); empty only when nothing is known yet (never guessed).
+        /// </summary>
+        public string FormatLabel
+        {
+            get
+            {
+                if (string.Equals(FormatHint, "animated", StringComparison.OrdinalIgnoreCase)) return "Animated";
+                if (string.Equals(FormatHint, "live-action", StringComparison.OrdinalIgnoreCase)) return "Live Action";
+                if (Genres != null && Genres.Count > 0)
+                    return Genres.Any(g => string.Equals(g, "Animation", StringComparison.OrdinalIgnoreCase))
+                        ? "Animated"
+                        : "Live Action";
+                return string.Empty;
+            }
+        }
+
         public static bool ComputeIsAnime(IEnumerable<string>? genres, string? originalLanguage, IEnumerable<string>? originCountries)
         {
             if (genres == null) return false;
@@ -149,6 +227,7 @@ namespace ShowStasher.Viewer.Models
                 if (Rating.HasValue) parts.Add($"★ {Rating.Value}%");
                 if (!string.IsNullOrWhiteSpace(Pg)) parts.Add(Pg);
                 if (!string.IsNullOrWhiteSpace(ResolutionLabel)) parts.Add(ResolutionLabel);
+                if (!string.IsNullOrWhiteSpace(FormatLabel)) parts.Add(FormatLabel);
                 parts.Add(Type == "Series" ? "TV Series" : "Movie");
                 return string.Join("  •  ", parts);
             }
@@ -189,6 +268,7 @@ namespace ShowStasher.Viewer.Models
             OnPropertyChanged(nameof(CastText));
             OnPropertyChanged(nameof(LanguageName));
             OnPropertyChanged(nameof(IsAnime));
+            OnPropertyChanged(nameof(FormatLabel));
             OnPropertyChanged(nameof(Has4K));
             OnPropertyChanged(nameof(WatchedBadgeText));
         }
@@ -263,6 +343,7 @@ namespace ShowStasher.Viewer.Models
                 ParsedYear = parsed.Year,
                 LookupKey = TitleNormalizer.Normalize(
                     string.IsNullOrWhiteSpace(parsed.Title) ? folderName : parsed.Title),
+                FormatHint = DetectFormatHint(folderName),
                 Year = parsed.Year,
                 AddedDate = added,
             };

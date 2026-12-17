@@ -398,7 +398,10 @@
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Visible" />
         <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Disabled" />
-        <Setter Property="ScrollViewer.CanContentScroll" Value="True" />
+        <!-- CanContentScroll=False so ScrollViewer offsets are pixels (AutoScrollBehavior
+             drifts by fractional pixel offsets). Rails hold at most ~18-24 cards, so
+             realising them all is cheap and smooth pixel scrolling is worth it. -->
+        <Setter Property="ScrollViewer.CanContentScroll" Value="False" />
         <Setter Property="ItemTemplate" Value="{StaticResource PosterCardTemplate}" />
         <Setter Property="ItemsPanel">
             <Setter.Value>

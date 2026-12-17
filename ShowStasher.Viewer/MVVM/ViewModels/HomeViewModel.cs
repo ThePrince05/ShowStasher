@@ -122,10 +122,20 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                 var library = _owner.LibrarySnapshot();
                 if (library.Count == 0) return;
 
-                var splitTask = _owner.Recommendations.GetTrendingSplitAsync(library);
-                var forYouTask = _owner.Recommendations.GetRecommendedForYouAsync(library);
-                var (trending, trendingNotOwned) = await splitTask;
-                var forYou = await forYouTask;
+                // Trending / For-you need TMDb; when offline skip the calls
+                // entirely and still populate the local rows below.
+                var trending = new System.Collections.Generic.List<LibraryTitle>();
+                var trendingNotOwned = new System.Collections.Generic.List<TmdbCandidate>();
+                var forYou = new System.Collections.Generic.List<LibraryTitle>();
+                if (!_owner.Recommendations.IsOffline)
+                {
+                    var splitTask = _owner.Recommendations.GetTrendingSplitAsync(library);
+                    var forYouTask = _owner.Recommendations.GetRecommendedForYouAsync(library);
+                    (trending, trendingNotOwned) = await splitTask;
+                    forYou = await forYouTask;
+                }
+
+                var warmTitles = new System.Collections.Generic.HashSet<LibraryTitle>();
 
                 await Application.Current.Dispatcher.InvokeAsync(() =>
                 {
@@ -134,11 +144,14 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                     foreach (var c in trendingNotOwned.Take(24))
                         TrendingNotOwned.Add(new TrendingCandidateItem(c));
                     Replace(ForYou, forYou);
-                    Replace(RecentlyAdded, library.OrderByDescending(t => t.AddedDate).Take(18).ToList());
-                    Replace(TopMovies, library.Where(t => t.Type == "Movie" && t.Rating.HasValue)
-                        .OrderByDescending(t => t.Rating!.Value).Take(18).ToList());
-                    Replace(TopSeries, library.Where(t => t.Type == "Series" && t.Rating.HasValue)
-                        .OrderByDescending(t => t.Rating!.Value).Take(18).ToList());
+                    var recentlyAdded = library.OrderByDescending(t => t.AddedDate).Take(18).ToList();
+                    Replace(RecentlyAdded, recentlyAdded);
+                    var topMovies = library.Where(t => t.Type == "Movie" && t.Rating.HasValue)
+                        .OrderByDescending(t => t.Rating!.Value).Take(18).ToList();
+                    Replace(TopMovies, topMovies);
+                    var topSeries = library.Where(t => t.Type == "Series" && t.Rating.HasValue)
+                        .OrderByDescending(t => t.Rating!.Value).Take(18).ToList();
+                    Replace(TopSeries, topSeries);
 
                     // Genre-affinity rails: top primary genres in the rated library.
                     GenreRails.Clear();
@@ -157,13 +170,16 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                         if (rail.HasItems) GenreRails.Add(rail);
                     }
 
+                    foreach (var t in Trending) warmTitles.Add(t);
+                    foreach (var t in ForYou) warmTitles.Add(t);
+                    foreach (var t in RecentlyAdded) warmTitles.Add(t);
+                    foreach (var t in TopMovies) warmTitles.Add(t);
+                    foreach (var t in TopSeries) warmTitles.Add(t);
+                    foreach (var rail in GenreRails)
+                        foreach (var t in rail.Items) warmTitles.Add(t);
+
                     NotifyRowVisibility();
                 });
-
-                _owner.RequestPosters(Trending.Concat(ForYou).Concat(TopMovies).Concat(TopSeries).Concat(RecentlyAdded));
-                _owner.RequestPosters(GenreRails.SelectMany(r => r.Items).ToList());
-                foreach (var item in TrendingNotOwned.ToList())
-                    _ = LoadCandidatePosterAsync(item);
 
                 // Finished-watch records first: a finished title must leave
                 // Continue Watching even if its Play-click history row remains.
@@ -187,7 +203,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                     Replace(ContinueWatching, continueWatching);
                     OnPropertyChanged(nameof(HasContinueWatching));
                 });
-                _owner.RequestPosters(ContinueWatching);
+                foreach (var t in continueWatching) warmTitles.Add(t);
 
                 // Watch Later preview row
                 var wlEntries = await _owner.Db.GetWatchLaterAsync();
@@ -197,7 +213,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                     Replace(WatchLaterRow, wlResolved.Select(r => r.Title).Take(18).ToList());
                     OnPropertyChanged(nameof(HasWatchLaterRow));
                 });
-                _owner.RequestPosters(wlResolved.Select(r => r.Title).ToList());
+                foreach (var r in wlResolved.Take(18)) warmTitles.Add(r.Title);
 
                 // Finished-watching row (MPC-HC tracked), most recent first.
                 var watchedByFolder = library
@@ -216,7 +232,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                     Replace(WatchedRow, watchedTitles);
                     OnPropertyChanged(nameof(HasWatchedRow));
                 });
-                _owner.RequestPosters(watchedTitles);
+                foreach (var t in watchedTitles) warmTitles.Add(t);
 
                 // Hero: first trending title that has (or can get) a backdrop.
                 LibraryTitle? hero = null;
@@ -239,16 +255,27 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
 
                 await Application.Current.Dispatcher.InvokeAsync(() =>
                 {
+                    if (!ReferenceEquals(Hero, hero)) HeroBackdropImage = null;
                     Hero = hero;
                     HeroSynopsis = hero?.Synopsis ?? string.Empty;
                     OnPropertyChanged(nameof(HasHero));
                 });
 
+                // Wait for every visible image (rail posters, discovery posters,
+                // hero backdrop) so the loading overlay only drops once Home is
+                // fully painted; on a warm cache these read straight from disk.
+                var imageTasks = new System.Collections.Generic.List<Task>
+                {
+                    _owner.LoadPostersAsync(warmTitles),
+                };
+                foreach (var item in TrendingNotOwned.ToList())
+                    imageTasks.Add(LoadCandidatePosterAsync(item));
                 if (hero != null)
                 {
-                    _ = LoadHeroBackdropAsync(hero);
-                    _ = _owner.LoadPosterAsync(hero);
+                    imageTasks.Add(LoadHeroBackdropAsync(hero));
+                    imageTasks.Add(_owner.LoadPosterAsync(hero));
                 }
+                await Task.WhenAll(imageTasks);
             }
             catch (OperationCanceledException) { }
             catch (Exception ex)

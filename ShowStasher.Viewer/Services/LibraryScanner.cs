@@ -65,7 +65,7 @@ namespace ShowStasher.Viewer.Services
                         .Any(d => VideoFilesIn(d).Count > 0);
                     if (!hasTitleSubDirs)
                     {
-                        results.Add(MakeTitle(letterDir, root, "Movie", directFiles.Count, BestResolution(directFiles)));
+                        results.Add(MakeTitle(letterDir, root, "Movie", directFiles.Count, BestResolution(directFiles), directFiles));
                         continue;
                     }
                 }
@@ -75,7 +75,7 @@ namespace ShowStasher.Viewer.Services
                     ct.ThrowIfCancellationRequested();
                     var files = VideoFilesIn(titleDir);
                     if (files.Count == 0) continue;
-                    results.Add(MakeTitle(titleDir, root, "Movie", files.Count, BestResolution(files)));
+                    results.Add(MakeTitle(titleDir, root, "Movie", files.Count, BestResolution(files), files));
                 }
             }
             return results;
@@ -99,7 +99,7 @@ namespace ShowStasher.Viewer.Services
                     var episodes = EnumerateEpisodesInternal(showDir);
                     if (episodes.Count == 0) continue;
 
-                    var title = MakeTitle(showDir, root, "Series", episodes.Count, BestResolution(episodes.Select(e => e.FilePath)));
+                    var title = MakeTitle(showDir, root, "Series", episodes.Count, BestResolution(episodes.Select(e => e.FilePath)), episodes.Select(e => e.FilePath));
                     title.SeasonsOnDisk = episodes
                         .Where(e => e.Season.HasValue)
                         .Select(e => e.Season!.Value)
@@ -112,13 +112,23 @@ namespace ShowStasher.Viewer.Services
             return results;
         }
 
-        private LibraryTitle MakeTitle(string folderPath, string root, string type, int fileCount, string resolutionLabel = "")
+        private LibraryTitle MakeTitle(string folderPath, string root, string type, int fileCount, string resolutionLabel = "", IEnumerable<string>? fileNames = null)
         {
             var title = LibraryTitle.FromFolder(folderPath, root, type);
             title.FileCount = fileCount;
             title.ResolutionLabel = resolutionLabel;
             title.LookupKey = TitleNormalizer.Normalize(
                 string.IsNullOrWhiteSpace(title.ParsedTitle) ? title.FolderTitle : title.ParsedTitle);
+            // Folder name is the primary format signal; fall back to file names
+            // (e.g. a movie file still carrying an "Animated" tag).
+            if (string.IsNullOrWhiteSpace(title.FormatHint) && fileNames != null)
+            {
+                foreach (string file in fileNames)
+                {
+                    string hint = LibraryTitle.DetectFormatHint(Path.GetFileName(file));
+                    if (!string.IsNullOrWhiteSpace(hint)) { title.FormatHint = hint; break; }
+                }
+            }
             return title;
         }
 

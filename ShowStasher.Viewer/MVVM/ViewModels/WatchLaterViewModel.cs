@@ -59,7 +59,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                 OnPropertyChanged(nameof(CountText));
             });
 
-            _owner.RequestPosters(resolved.Select(r => r.Title).ToList());
+            await _owner.LoadPostersAsync(resolved.Select(r => r.Title).ToList());
         }
     }
 }

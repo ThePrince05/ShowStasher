@@ -2,7 +2,7 @@
 
 > **Purpose:** single source of truth for any human or AI continuing this repo.
 > Update this file in the **same commit** as any structural change.
-> Last updated: 2026-12-15 · Branch: `feature/netflix-viewer`
+> Last updated: 2026-12-17 · Branch: `feature/netflix-viewer`
 
 ## 1. What this repo is
 
@@ -66,32 +66,66 @@ ShowStasher.Viewer/
     ApiHttpClient.cs            COPIED, adapted: log delegate is Action<string,string>
                                 (level text) instead of MainViewModel.AppLogLevel;
                                 User-Agent "ShowStasher.Viewer/1.0"
+    NetworkState.cs             NEW: cheap interface check + startup TCP probe (false
+                                after failed probe for a 45s cooldown); optional
+                                isOnline predicate injected into TmdbClient and
+                                PosterCacheService so tests can force offline/online
     LibraryScanner.cs           NEW: enumerates roots -> List<LibraryTitle>; per-title
-                                episode enumeration on demand (EnumerateEpisodes)
-    ViewerDbService.cs          NEW: shared SQLite DB (see §4); settings, legacy cache
-                                reads, MetadataMatches, detail cache, library index,
-                                playback history
-    TmdbClient.cs               NEW refactor of TMDbService: NO UI prompting (automatic
-                                best-match scoring), append_to_response details
-                                (videos,credits,similar,recommendations,certification),
-                                trending endpoints, SA age-rating conversion (kept)
-    PosterCacheService.cs       NEW: downloads poster/backdrop/profile images to
-                                %APPDATA%\ShowStasher\images\… throttled, cached on disk
+                                episode enumeration on demand (EnumerateEpisodes);
+                                detects format hint from folder name, then file names
+    ViewerDbService.cs          NEW: shared SQLite DB `ShowStasher.db` (see §4);
+                                settings, legacy cache reads, MetadataMatches,
+                                folder-exact ViewerMetadataMatches, detail cache,
+                                library index, playback history
+    TmdbClient.cs               NEW refactor of TMDbService: NO UI prompting. Scores
+                                candidates by exact title > year ± > format hint
+                                (animated/live-action via TMDb genre_ids) > popularity;
+                                near-tied TV candidates are disambiguated by fetching
+                                season/episode counts; excludes TMDb ids already owned
+                                by a same-name sibling folder. Request circuit breaker
+                                (5 consecutive failures -> 20s open) and IsOffline;
+                                append_to_response details (videos,credits,similar,
+                                recommendations,certification), trending endpoints,
+                                SA age-rating conversion (kept)
+    PosterCacheService.cs       NEW: physically caches poster/backdrop/profile images
+                                under %APPDATA%\ShowStasher\images\ (matched titles:
+                                poster_{movie|tv}_{tmdbId}.jpg;
+                                unmatched: poster_key_{IdentityKey}.jpg; legacy
+                                key_{LookupKey} files still served read-only).
+                                Cached files are served with NO network/URL needed;
+                                prefetch API warms all files before the loading screen
+                                closes; circuit breaker (6 failures -> 20s open);
+                                corrupt files deleted/re-fetched once
     RecommendationService.cs    NEW: trending + for-you rows. RULE: a recommendation is
                                 only returned if it resolves to a LibraryTitle on disk
-                                (by TmdbId first, else normalised title + type/year).
+                                (TmdbId first, then title+year+format; type-strict).
+                                Same-name/year animated-vs-live-action twins resolve via
+                                format; if format cannot separate them the candidate is
+                                dropped (never guessed).
     PlaybackService.cs          NEW: Process.Start(UseShellExecute) = default player;
                                 records playback history
+  Behaviors/
+    AutoScrollBehavior.cs       NEW: attached behavior for PosterRail ListBoxes; slow
+                                Netflix-style drift, ping-pong at edges, pauses on
+                                hover/focus/manual input, drives the rail ScrollViewer
   Themes/NetflixDark.xaml       ShowStasher dark palette (see §6) + card/rail templates,
-                                TitleBarButton chrome styles, thin-scroll styles
+                                TitleBarButton chrome styles, thin-scroll styles;
+                                PosterRail sets CanContentScroll=False (pixel scrolling)
   Assets/Images/app.ico         Viewer variant icon (navy tile + play badge), multi-size
   Assets/Images/viewer-logo.png matching header logo (256px PNG)
   MVVM/ViewModels/
     MainViewModel.cs            shell: navigation (Home/Movies/TV/WatchLater/Detail with
                                 a back-stack), search, scan+enrich orchestration,
-                                status/progress, settings persistence
+                                status/progress, settings persistence. Startup
+                                (loading screen) awaits: scan -> enrichment ->
+                                image prefetch -> Home + WatchLater + Browse posters
+                                (see §6 Loading screen)
     HomeViewModel.cs            hero + rows (Trending owned / Trending not-owned /
-                                Recommended / Recently added / Continue watching / Top rated)
+                                Recommended / Recently added / Continue watching /
+                                Top rated / genre rails); RefreshAsync populates local
+                                rows even offline, skips TMDb calls when offline, and
+                                awaits every visible image (rail posters, discovery
+                                posters, hero backdrop) before returning
     BrowseViewModel.cs          filter (type/genre/search/sort) + paging (96/page)
     DetailViewModel.cs          selected title: backdrop, synopsis, cast, trailer key,
                                 seasons/episodes, "More like this" (owned only), Play,
@@ -99,10 +133,10 @@ ShowStasher.Viewer/
     WatchLaterViewModel.cs      Watch Later page (resolved via WatchLaterResolver)
   MVVM/Views/
     MainWindow.xaml(.cs)        top bar (logo SEARCH nav Settings) + ContentControl
-    HomeView.xaml               hero banner + horizontal poster rails
+    HomeView.xaml               hero banner + horizontal poster rails (auto-scrolling)
     BrowseView.xaml             filter bar + WrapPanel card grid + "Load more"
     DetailView.xaml             backdrop hero, meta, cast row, trailer (default browser),
-                                episode list, more-like-this rail
+                                episode list, more-like-this rail (auto-scrolling)
     SettingsWindow.xaml(.cs)    Movies/TV roots, TMDb key, Rescan
     MatchPickerWindow.xaml(.cs) manual TMDb match fallback (search -> pick candidate)
   Converters/BoolToVisibilityConverter.cs
@@ -120,10 +154,14 @@ layer (`TmdbClient`). If you do the Core extraction later, delete the Viewer's c
 reference Core from both projects; keep the public surface of `ApiHttpClient`/`ITmdbClient`
 stable so ViewModels don't change.
 
-## 4. Database schema — `%APPDATA%\ShowStasher\Database.db` (SHARED with organiser)
+## 4. Database schema — `%APPDATA%\ShowStasher\ShowStasher.db` (SHARED with organiser)
 
 Both apps open the **same** SQLite file so artwork/metadata/TMDb key are shared.
-WAL journal mode is enabled by the Viewer. All Viewer DDL is `CREATE TABLE IF NOT EXISTS`.
+The file was renamed from `Database.db` to `ShowStasher.db` (some security products
+block the old sidecar names); on first run each app copies a legacy `Database.db`
+(and its `-wal` if present) to the new name when the new file does not exist.
+WAL journal mode is enabled by the Viewer, with a rollback-journal (`DELETE`)
+fallback if the WAL connection probe fails. All Viewer DDL is `CREATE TABLE IF NOT EXISTS`.
 
 Existing tables (owned by organiser, Viewer reads + reuses, never drops):
 
@@ -147,40 +185,87 @@ DetailCache(TmdbId INT, MediaType TEXT, Json TEXT, FetchedAt TEXT, PK(TmdbId,Med
   -- Schema v2 rows also carry OriginalLanguage/OriginCountries/Keywords/VoteCount/
   -- Popularity; v1 rows are refetched in the background (startup may load them
   -- with allowStaleSchema:true so genres/posters paint instantly).
-LibraryIndex(FolderPath PK, RootPath, LookupKey, Type, Title, Year, ScannedAt)
-  -- last folder scan; lets the app paint instantly, then a background rescan refreshes.
+LibraryIndex(FolderPath PK, RootPath, LookupKey, Type, Title, Year, ScannedAt,
+  Resolution, FormatHint)
+  -- last folder scan; lets the app paint instantly while the fresh scan runs behind
+  -- the loading overlay. FormatHint = "animated" | "live-action" | NULL (folder-derived).
+ViewerMetadataMatches(FolderPath PK, IdentityKey, LookupKey, MediaType, ProviderId,
+  Title, Year, FormatHint, UpdatedAt)
+  -- Viewer-owned, folder-exact TMDb match (authoritative). IdentityKey =
+  -- lowercase LookupKey | Type | ParsedYear (or "unknown") | FormatHint (or "any"),
+  -- built from folder-derived fields only so it separates same-name folders by year
+  -- and animated vs live-action. Indexed by IdentityKey; looked up by folder first,
+  -- then IdentityKey (survives moving a folder to another root). Shared organiser
+  -- MetadataMatches is only written when the folder is alone in its LookupKey+type group.
 PlaybackHistory(Id PK, FolderPath, FilePath, PlayedAt)  -- drives "Continue watching"
 WatchLater(Key PK, FolderPath, TmdbId, MediaType, Title, Year, Type, PosterUrl, AddedAt)
   -- Key is "path:<folder>" for library titles, "tmdb:<movie|tv>:<id>" for candidates
 WatchedHistory(FilePath PK, FolderPath, TmdbId, MediaType, Title, Type, Season, Episode,
   FinishedAt, DurationSeconds, WatchedSeconds)  -- MPC-HC finished-watch records
-LibraryIndex.Resolution (added by migration)      -- best filename resolution tag per title
 ```
 
 Viewer `Settings` keys: `ViewerMoviesPath` (default `E:\Movies`),
 `ViewerTvPath` (default `E:\TV Series`), `ViewerLastScanUtc`.
 
-Images are files, not blobs: `%APPDATA%\ShowStasher\images\poster_{tmdbId}_{type}.jpg`,
-`backdrop_…jpg`, `person_{id}.jpg`. Cards bind to the local file once downloaded,
-placeholder (`Assets/Images/placeholder.png`) until then.
+**Image cache (physical files, offline-safe):** files live under
+`%APPDATA%\ShowStasher\images\` and are NOT blobs in the DB. Naming:
+matched title → `poster_{movie|tv}_{tmdbId}.jpg` / `backdrop_{movie|tv}_{tmdbId}.jpg`;
+unmatched title → `poster_key_{Sanitize(IdentityKey)}.jpg` / `backdrop_key_…jpg`
+(year/format discrimination means same-name unmatched twins no longer collide);
+pre-upgrade unmatched files named `poster_key_{Sanitize(LookupKey)}.jpg` are still
+served read-only when the new file is missing; cast → `person_{tmdbPersonId}.jpg`;
+bare TMDb candidates share `poster_{mediaType}_{id}.jpg`. `GetPosterImageAsync` /
+`GetBackdropImageAsync` / `GetCandidatePosterImageAsync` check the disk FIRST and
+decode from disk with no URL and no network, so cached artwork renders with no
+internet. Missing/uncached files show the shared placeholder
+(`Assets/Images/placeholder.png`). Corrupt cached files are deleted and re-fetched
+once when online.
 
 ## 5. Matching & enrichment pipeline (important invariants)
 
 1. **Scan** roots → `LibraryTitle` per title folder. Title/year come from the folder name
    run through `FilenameParser.Parse` (movies: `Title (Year)`; series: folder = show name).
    `LookupKey = TitleNormalizer.Normalize(title)` (lowercase, strip `[^\w\s]`).
+   `FormatHint` is detected from the **folder name** (`Animated`/`Animation`/`Anime`/
+   `Cartoon` → `"animated"`; `Live Action`/`Live-Action` → `"live-action"`; empty =
+   unknown), falling back to video file names when the folder has no hint. The hint is
+   never overwritten from matched metadata so a folder's identity stays stable.
+   `IdentityKey = LookupKey|Type|ParsedYear-or-unknown|FormatHint-or-any`.
 2. **Instant paint**: merge (a) `LibraryIndex`, (b) legacy `MediaMetadataCache`
-   poster/synopsis/rating/PG/cast for that LookupKey, (c) `MetadataMatches` TmdbId.
-3. **Enrich** (background, throttled 25 req/s via `ApiThrottle`, concurrency 4):
-   titles without a TmdbId are auto-matched by `TmdbClient.SearchBestAsync`
-   (score = exact normalised-title match ≫ year ±1 ≫ popularity). The chosen id is saved
-   to `MetadataMatches` (same table the organiser trusts) and the full detail to
-   `DetailCache`. **Never prompt per title** — ambiguous titles stay unmatched with a
-   placeholder and can be fixed manually from the detail page (Match picker).
+   poster/synopsis/rating/PG/cast for that LookupKey, (c) folder-exact
+   `ViewerMetadataMatches` (folder path first, then IdentityKey), (d) shared
+   `MetadataMatches` only when `LibraryTitle.CanUseSharedMetadata` allows it (folder is
+   unique in its LookupKey+type duplicate group, OR the stored year exactly matches the
+   folder year and no same-year twin exists in the group), (e) `DetailCache` by TMDb id.
+   This prevents same-name folders (remakes, animated vs live-action) from inheriting
+   each other's metadata.
+3. **Enrich** (awaited by the loading screen, throttled 25 req/s via `ApiThrottle`,
+   concurrency 4): titles without a TmdbId (or missing schema-v2 fields) are auto-matched
+   by `TmdbClient.SearchBestAsync`. Score = exact normalised title ≫ year match (±1
+   partial, farther is a penalty) ≫ format hint (TMDb `genre_ids` include 16 = Animation
+   vs the folder hint) ≫ popularity. Near-tied TV candidates (within 40 score, up to 5)
+   are detail-fetched and re-scored by on-disk season count (exact is a strong bonus;
+   mismatches modest penalties) and episode-count ratio. Same-name sibling folders (same
+   LookupKey+type) match one at a time under a shared semaphore, and each folder excludes
+   TMDb ids already claimed by its siblings (never assign the same id to two twins).
+   Result is always saved to `ViewerMetadataMatches` (folder-exact), and saved to shared
+   `MetadataMatches` only when the folder is the unique owner of its LookupKey+type.
+   Full detail goes to `DetailCache`. **Never prompt per title** — ambiguous titles stay
+   unmatched with a placeholder and can be fixed manually from the detail page (Match
+   picker), which also writes `ViewerMetadataMatches` (and shared `MetadataMatches` only
+   when unique). Offline: `NetworkState` probe + `TmdbClient` circuit breaker
+   (5 consecutive failures → open 20s, then probe again) and `PosterCacheService`
+   circuit breaker (6 failures → open 20s) make startup/enrichment skip network fast
+   and serve cached artwork.
 4. **Recommendations invariant**: `RecommendationService` intersects every TMDb similar /
-   recommendations result with the on-disk index (TmdbId → normalised title → title+year,
-   type-strict) — "Recommended for you" and "More like this" only ever contain owned
-   titles. "For you" seeds are now top-rated overall **plus** top-rated titles from the
+   recommendations result with the on-disk index (TmdbId → exact title+year list →
+   title variants with year ±1, type-strict) — "Recommended for you" and "More like
+   this" only ever contain owned titles. When multiple owned folders share the same
+   title+year+type (animated vs live-action), `PickByFormat` uses the candidate's
+   `genre_ids` (Animation) against the folder's format hint/genres; if format cannot
+   separate them (missing genre info or two same-format twins) the candidate resolves
+   to nothing (ambiguous — never guessed the wrong folder). "For you" seeds are now
+   top-rated overall **plus** top-rated titles from the
    user's two most frequent primary genres (capped at 10). "More like this" layers
    TMDb recommendations → keyword neighbours → shared-cast neighbours (owned, same
    media type, ≤18). Home also has genre-affinity rails ("Because you like X") for
@@ -212,9 +297,30 @@ placeholder (`Assets/Images/placeholder.png`) until then.
   `LoadAsync(restoreOffset:)` — which each view retries on `LayoutUpdated` until
   reachable, since content (posters/episodes) grows asynchronously after load.
 - **Loading screen**: full-window overlay (viewer logo, wordmark, MahApps
-  `ProgressRing`, live `StatusText`) shown while `MainViewModel.IsLoading` — i.e.
-  until the initial scan + cache paint completes — then faded out by
-  `MainWindow` code-behind. Enrichment continues behind it (footer progress).
+  `ProgressRing`, live `StatusText`, `ProgressValue` bar, paths subtitle) shown while
+  `MainViewModel.IsLoading`. `InitializeAsync` prepares EVERYTHING before dismissing it:
+  (1) network probe in parallel with last-index paint, (2) fresh scan + cached metadata,
+  (3) full online enrichment/match (skipped fast when offline/no API key; circuit
+  breakers abort early if the network dies), (4) `PosterCacheService.PrefetchImagesAsync`
+  to physically cache every poster + backdrop JPG (stat-only when offline),
+  (5) `Home.RefreshAsync()` which builds all rails and awaits rail posters, discovery
+  candidate posters and the hero backdrop, (6) `WatchLater.RefreshAsync()` and
+  `Browse.Items` posters awaited. Only then is `IsLoading=false` (and the footer shows
+  "Ready — …"), so Home appears fully painted and navigation does not wait on art.
+  Poster/hero images are loaded from the disk cache on warm starts.
+- **Auto-scrolling rails**: `Behaviors/AutoScrollBehavior.cs` attached via
+  `beh:AutoScrollBehavior.Enabled="True"` on every Home `PosterRail` and the Detail
+  "More like this" rail. A 16ms `DispatcherTimer` drifts the rail's internal
+  `ScrollViewer` ~34 px/s while it overflows, pauses when the pointer/focus is over the
+  rail (`IsMouseOver`/`IsKeyboardFocusWithin`), after manual click/wheel/key input, at
+  both edges (ping-pong: glides back instead of jumping), and when hidden/unloaded.
+  `PosterRail` sets `ScrollViewer.CanContentScroll=False` so offsets are fractional
+  pixels (rails hold ≤~24 cards). Existing wheel-over-rail page scrolling still works.
+- **Same-name disambiguation in UI**: `LibraryTitle.MetaLine` appends `FormatLabel`
+  ("Animated" / "Live Action", from explicit folder hint first, else matched TMDb genres;
+  empty while unknown), so cards/detail hero show e.g. `2005 • ★ 83% • Animated • TV
+  Series` for one twin and `• Live Action •` for the other. Hero/Detail display matched
+  year/title per folder; backdrops/posters are keyed per title identity/TMDb id.
 - **Poster scaling**: card metrics are application resources (`PosterCardWidth`
   150–300, height = ×1.5, title/meta font sizes) recomputed from window width in
   `MainWindow.OnSizeChanged` (`width/8.5`, clamped) and consumed via
@@ -263,8 +369,9 @@ placeholder (`Assets/Images/placeholder.png`) until then.
 - Mouse wheel over a horizontal rail (Home/Detail) is redirected to the page
   scroller (`PreviewMouseWheel` in HomeView/DetailView code-behind) — otherwise the
   rail's internal ScrollViewer swallows ticks and the page won't scroll. Rails use
-  `ThinHorizontalScrollBar` (organiser-style pill thumb) via `PosterRail` resources.
-- Poster `BitmapImage` uses `DecodePixelWidth=200`, `CacheOption=OnLoad`, loaded from the
+  `ThinHorizontalScrollBar` (organiser-style pill thumb) via `PosterRail` resources and
+  auto-scroll slowly when left alone (see Auto-scrolling rails above).
+- Poster `BitmapImage` uses `DecodePixelWidth` (320 default for posters, 1280 for the Home hero backdrop, 780 for detail backdrops, 92 for cast profiles), `CacheOption=OnLoad`, loaded from the
   local image cache; downloads happen only for displayed cards on a dedicated,
   unthrottled image HTTP client (the TMDb API throttle must not gate image CDN calls).
   `LibraryTitle.PosterLoadedUrl` tracks the URL the current bitmap was decoded from:
@@ -341,8 +448,35 @@ placeholder (`Assets/Images/placeholder.png`) until then.
       WebView2.Source binding whose null-push on unload crashed/corrupted layout when
       leaving a detail page — the "random crash"). Verified live end-to-end (add via
       detail → listed on Watch Later page → clean exit, empty error log).
-- [ ] First-run enrichment of ~1,500 titles is gradual by design (progress in status bar);
-      posters appear as each title is matched/downloaded. Leave the app open a few
-      minutes on first run to warm the cache, or just use it — it resumes every launch.
+- [x] Enrichment runs on a dedicated pass at startup, awaited by the loading screen
+      (see §6), and every title's poster/backdrop is physically cached before the library
+      appears; Home/Trending/etc. are built for the offline case too (trending/recommend
+      calls skipped, local rows still populated), and image/metadata request failures
+      open short circuit breakers so offline startup never stalls on HTTP timeouts.
+- [x] Offline image caching verified: cached files under `%APPDATA%\ShowStasher\images\`
+      are served with no network/URL; prefetch is idempotent (second pass = 0 HTTP calls);
+      corrupt files heal; legacy unmatched `key_<LookupKey>` cache files remain readable.
+- [x] Same-name disambiguation: folder `FormatHint` (animated/live-action) from folder
+      or file name, discriminated `IdentityKey`, folder-exact `ViewerMetadataMatches`
+      table + duplicate-group guards on shared `MetadataMatches`/legacy cache, format-
+      aware TMDb scoring/search (+ sibling id exclusion + TV season/episode tie-break),
+      format-aware owned resolution (`PickByFormat`, ambiguous twins dropped), and
+      `Animated`/`Live Action` in card `MetaLine`.
+- [x] DB renamed `Database.db` → `ShowStasher.db` in both apps with one-time copy
+      migration and WAL→DELETE fallback.
+- [x] Netflix-style auto-scrolling poster rails on Home (all rails incl. genre rails)
+      and Detail "More like this", with hover/interaction pause and edge ping-pong.
+- [x] Loading overlay now shows `StatusText`, a `ProgressValue` bar and real library
+      paths; loading dismisses only after scan + enrichment + image prefetch + Home/
+      WatchLater/Browse posters are ready.
+- [x] Tests expanded: `LibraryIdentityTests`, `TmdbClientTests` (scoring, year/format/
+      sibling exclusion, season tie-break, circuit breaker/offline), `PosterCacheServiceTests`
+      (offline serving, prefetch, idempotence, identity paths, circuit breaker, legacy
+      cache), RecommendationService twin tests, scanner format-hint test. Full suite:
+      187 tests pass (128 Viewer + 59 organiser).
+- [ ] First-run enrichment/prefetch of ~1,500 titles happens behind the loading screen
+      now, so a cold first run takes as long as it takes to match + download posters and
+      backdrops; warm runs stat the disk cache and skip the network. If offline, the
+      pass is skipped quickly and cached artwork/details are shown.
 - [ ] TODO next: extract `ShowStasher.Core` (see §3), "Continue watching" progress via
       player position file, multi-root libraries, genre rows on Home.

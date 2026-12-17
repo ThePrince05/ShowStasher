@@ -19,8 +19,39 @@ namespace ShowStasher.Services
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         "ShowStasher");
 
-        private static readonly string DbFile = Path.Combine(AppDataFolder, "Database.db");
+        // "Database.db" is blocked at this exact path by some security products
+        // (Bitdefender ATD flags the SQLite sidecar names), so use a distinct name.
+        private static readonly string DbFile = Path.Combine(AppDataFolder, "ShowStasher.db");
+        private static readonly string LegacyDbFile = Path.Combine(AppDataFolder, "Database.db");
         private readonly string ConnectionString;
+
+        /// <summary>
+        /// Copies an existing "Database.db" (and its WAL, if any) to the new
+        /// file name the first time the app runs after the rename.
+        /// </summary>
+        private void MigrateLegacyDatabase()
+        {
+            try
+            {
+                if (File.Exists(DbFile) || !File.Exists(LegacyDbFile))
+                {
+                    return;
+                }
+
+                File.Copy(LegacyDbFile, DbFile);
+                var legacyWal = LegacyDbFile + "-wal";
+                if (File.Exists(legacyWal))
+                {
+                    File.Copy(legacyWal, DbFile + "-wal");
+                }
+
+                _log($"Migrated existing database to {Path.GetFileName(DbFile)}", AppLogLevel.Info);
+            }
+            catch (Exception ex)
+            {
+                _log($"Database migration skipped: {ex.Message}", AppLogLevel.Warning);
+            }
+        }
 
         public SqliteDbService(Action<string, AppLogLevel> log)
         {
@@ -31,6 +62,8 @@ namespace ShowStasher.Services
             {
                 Directory.CreateDirectory(AppDataFolder);
             }
+
+            MigrateLegacyDatabase();
 
             ConnectionString = $"Data Source={DbFile}";
 

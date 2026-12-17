@@ -81,5 +81,25 @@ namespace ShowStasher.Viewer.Tests
                 Path.Combine(_root, "does-not-exist-tv"));
             Assert.Empty(titles);
         }
+
+        [Fact]
+        public async Task Scan_DetectsFormatHintFromFolderNameThenFallsBackToFileName()
+        {
+            string movies = Path.Combine(_root, "Movies");
+            string tv = Path.Combine(_root, "TV Series");
+
+            Touch("Movies", "A", "Avatar (2009) (Animated)", "Avatar.mkv");
+            Touch("Movies", "B", "Bolt (2008) (Live-Action)", "Bolt.mkv");
+            Touch("Movies", "F", "Frozen (2013)", "Frozen.2013.Animated.1080p.mkv");
+            Touch("TV Series", "A", "Avatar The Last Airbender (Animated)", "Season 1", "01 - The Boy in the Iceberg.mkv");
+
+            var scanner = new LibraryScanner((_, _) => { });
+            var titles = await scanner.ScanAsync(movies, tv);
+
+            Assert.Equal("animated", titles.Single(t => t.FolderPath.Contains(@"\A\Avatar (2009)")).FormatHint);
+            Assert.Equal("live-action", titles.Single(t => t.FolderPath.Contains(@"\B\Bolt")).FormatHint);
+            Assert.Equal("animated", titles.Single(t => t.FolderPath.Contains(@"\F\Frozen")).FormatHint);
+            Assert.Equal("animated", titles.Single(t => t.Type == "Series" && t.FolderPath.Contains("Airbender")).FormatHint);
+        }
     }
 }

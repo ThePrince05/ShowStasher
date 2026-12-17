@@ -154,8 +154,11 @@
                               HorizontalAlignment="Center" Margin="0,28,0,0" />
             <TextBlock Text="{Binding StatusText}" Foreground="{StaticResource NdDim}" FontFamily="Inter" FontSize="13"
                        HorizontalAlignment="Center" Margin="0,20,0,0" MaxWidth="560" TextTrimming="CharacterEllipsis" />
-            <TextBlock Text="Loading your library from E: (Mr Legend)…" Foreground="{StaticResource NdMuted}" FontFamily="Inter" FontSize="11"
-                       HorizontalAlignment="Center" Margin="0,6,0,0" />
+            <ProgressBar Width="320" Height="6" Minimum="0" Maximum="100" Value="{Binding ProgressValue}"
+                         Foreground="{StaticResource NdAccent}" Background="{StaticResource NdProgressTrack}"
+                         HorizontalAlignment="Center" Margin="0,14,0,0" />
+            <TextBlock Text="{Binding LoadingSubtitle}" Foreground="{StaticResource NdMuted}" FontFamily="Inter" FontSize="11"
+                       HorizontalAlignment="Center" Margin="0,10,0,0" MaxWidth="620" TextTrimming="CharacterEllipsis" />
         </StackPanel>
     </Border>
     </Grid>

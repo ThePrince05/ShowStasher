@@ -20,6 +20,8 @@ namespace ShowStasher.Viewer.Services
         private readonly ViewerDbService _db;
         private readonly Action<string, string> _log;
 
+        public bool IsOffline => _tmdb.IsOffline;
+
         public RecommendationService(TmdbClient tmdb, ViewerDbService db, Action<string, string> log)
         {
             _tmdb = tmdb;
@@ -31,7 +33,10 @@ namespace ShowStasher.Viewer.Services
         {
             public Dictionary<string, LibraryTitle> ByTmdbId { get; } = new(StringComparer.OrdinalIgnoreCase);
             public Dictionary<string, List<LibraryTitle>> ByKey { get; } = new(StringComparer.OrdinalIgnoreCase);
-            public Dictionary<string, LibraryTitle> ByKeyYear { get; } = new(StringComparer.OrdinalIgnoreCase);
+            // Key+year maps to a LIST: two folders can share title+year+type and
+            // differ only by format (animated vs live-action). A single-entry
+            // map silently kept whichever was enumerated last.
+            public Dictionary<string, List<LibraryTitle>> ByKeyYear { get; } = new(StringComparer.OrdinalIgnoreCase);
 
             public static LibraryIndex Build(IReadOnlyList<LibraryTitle> library)
             {
@@ -53,7 +58,15 @@ namespace ShowStasher.Viewer.Services
 
                         int? year = t.Year ?? t.ParsedYear;
                         if (year.HasValue)
-                            index.ByKeyYear[$"{variant}|{year.Value}"] = t;
+                        {
+                            string key = $"{variant}|{year.Value}";
+                            if (!index.ByKeyYear.TryGetValue(key, out var yearList))
+                            {
+                                yearList = new List<LibraryTitle>();
+                                index.ByKeyYear[key] = yearList;
+                            }
+                            if (!yearList.Contains(t)) yearList.Add(t);
+                        }
                     }
                 }
                 return index;
@@ -74,9 +87,19 @@ namespace ShowStasher.Viewer.Services
             foreach (string variant in TitleNormalizer.Variants(candidate.Title))
             {
                 if (candidate.Year.HasValue &&
-                    index.ByKeyYear.TryGetValue($"{variant}|{candidate.Year.Value}", out var byYear) &&
-                    byYear.TmdbMediaType == candidate.MediaType)
-                    return byYear;
+                    index.ByKeyYear.TryGetValue($"{variant}|{candidate.Year.Value}", out var byYearList))
+                {
+                    var byYear = byYearList.Where(m => m.TmdbMediaType == candidate.MediaType).ToList();
+                    if (byYear.Count == 1) return byYear[0];
+                    if (byYear.Count > 1)
+                    {
+                        // Same title+year+type on disk more than once (e.g. animated
+                        // vs live-action): only resolve when format tells them apart.
+                        var formatMatch = PickByFormat(byYear, candidate);
+                        if (formatMatch != null) return formatMatch;
+                        return null; // ambiguous - never guess the wrong folder
+                    }
+                }
 
                 if (index.ByKey.TryGetValue(variant, out var matches))
                 {
@@ -87,16 +110,47 @@ namespace ShowStasher.Viewer.Services
                     if (pool.Count == 1) return pool[0];
                     if (candidate.Year.HasValue)
                     {
-                        var yearMatch = pool.FirstOrDefault(m =>
+                        var yearMatches = pool.Where(m =>
                             (m.Year ?? m.ParsedYear).HasValue &&
-                            Math.Abs((m.Year ?? m.ParsedYear)!.Value - candidate.Year.Value) <= 1);
-                        if (yearMatch != null) return yearMatch;
+                            Math.Abs((m.Year ?? m.ParsedYear)!.Value - candidate.Year.Value) <= 1).ToList();
+                        if (yearMatches.Count == 1) return yearMatches[0];
+                        if (yearMatches.Count > 1)
+                        {
+                            var formatMatch = PickByFormat(yearMatches, candidate);
+                            if (formatMatch != null) return formatMatch;
+                            continue; // ambiguous for this variant; try the next
+                        }
                     }
-                    var noYear = pool.FirstOrDefault(m => !(m.Year ?? m.ParsedYear).HasValue);
-                    if (noYear != null) return noYear;
+                    var noYear = pool.Where(m => !(m.Year ?? m.ParsedYear).HasValue).ToList();
+                    if (noYear.Count == 1) return noYear[0];
                 }
             }
             return null;
+        }
+
+        /// <summary>
+        /// Among same-name folder twins, picks the one whose format matches the
+        /// candidate (Animation genre / folder hint vs the candidate's genre_ids),
+        /// or null when format cannot separate them.
+        /// </summary>
+        private static LibraryTitle? PickByFormat(List<LibraryTitle> pool, TmdbCandidate candidate)
+        {
+            if (!candidate.HasGenreInfo) return null;
+            var matching = pool.Where(t =>
+            {
+                bool? titleAnimated = TitleIsAnimated(t);
+                return titleAnimated.HasValue && titleAnimated.Value == candidate.IsAnimation;
+            }).ToList();
+            return matching.Count == 1 ? matching[0] : null;
+        }
+
+        private static bool? TitleIsAnimated(LibraryTitle title)
+        {
+            if (string.Equals(title.FormatHint, "animated", StringComparison.OrdinalIgnoreCase)) return true;
+            if (string.Equals(title.FormatHint, "live-action", StringComparison.OrdinalIgnoreCase)) return false;
+            if (title.Genres != null && title.Genres.Count > 0)
+                return title.Genres.Any(g => string.Equals(g, "Animation", StringComparison.OrdinalIgnoreCase));
+            return null; // unknown - cannot separate by format
         }
 
         /// <summary>Filter TMDb candidates down to owned library titles, order-preserving, de-duplicated.</summary>

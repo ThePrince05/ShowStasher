@@ -22,15 +22,67 @@ namespace ShowStasher.Viewer.Services
         private readonly string _apiKey;
         private readonly ApiHttpClient _api;
         private readonly Action<string, string> _log;
+        private readonly Func<bool> _isOnline;
 
-        public TmdbClient(string apiKey, ApiHttpClient api, Action<string, string> log)
+        public TmdbClient(string apiKey, ApiHttpClient api, Action<string, string> log, Func<bool>? isOnline = null)
         {
             _apiKey = apiKey ?? string.Empty;
             _api = api;
             _log = log;
+            _isOnline = isOnline ?? (() => NetworkState.IsOnline);
         }
 
         public bool HasApiKey => !string.IsNullOrWhiteSpace(_apiKey);
+
+        // Request health counters (thread-safe): enrichment and background
+        // refreshes use them as a circuit breaker so a dead network aborts the
+        // pass quickly instead of queueing a doomed request per title.
+        private const int CircuitFailureThreshold = 5;
+        private static readonly TimeSpan CircuitCooldown = TimeSpan.FromSeconds(20);
+
+        private int _consecutiveFailures;
+        private int _successfulRequests;
+        private long _circuitOpenedTicks;
+        public int ConsecutiveFailures => Volatile.Read(ref _consecutiveFailures);
+        public int SuccessfulRequests => Volatile.Read(ref _successfulRequests);
+
+        /// <summary>
+        /// True after several consecutive request failures. Stays open for a
+        /// short cooldown (so a background loop cannot hammer a dead network)
+        /// and then resets to allow one probe request through.
+        /// </summary>
+        public bool IsCircuitOpen
+        {
+            get
+            {
+                if (Volatile.Read(ref _consecutiveFailures) < CircuitFailureThreshold) return false;
+                long opened = Interlocked.Read(ref _circuitOpenedTicks);
+                if (opened != 0 && DateTime.UtcNow.Ticks - opened > CircuitCooldown.Ticks)
+                {
+                    Interlocked.Exchange(ref _consecutiveFailures, 0);
+                    Interlocked.Exchange(ref _circuitOpenedTicks, 0);
+                    return false;
+                }
+                return true;
+            }
+        }
+
+        /// <summary>No network interface, no route to the internet, or the request circuit is currently open.</summary>
+        public bool IsOffline => !_isOnline() || IsCircuitOpen;
+
+        private void NoteSuccess()
+        {
+            Interlocked.Increment(ref _successfulRequests);
+            Volatile.Write(ref _consecutiveFailures, 0);
+            Interlocked.Exchange(ref _circuitOpenedTicks, 0);
+        }
+
+        private void NoteFailure()
+        {
+            int failures = Interlocked.Increment(ref _consecutiveFailures);
+            if (failures >= CircuitFailureThreshold)
+                Interlocked.Exchange(ref _circuitOpenedTicks, DateTime.UtcNow.Ticks);
+        }
 
         private string Url(string path) => $"{ApiBase}{path}{(path.Contains('?') ? '&' : '?')}api_key={_apiKey}";
 
@@ -38,49 +90,151 @@ namespace ShowStasher.Viewer.Services
         public async Task<List<TmdbCandidate>> SearchAsync(string query, string mediaType, CancellationToken ct = default)
         {
             var results = new List<TmdbCandidate>();
-            if (!HasApiKey || string.IsNullOrWhiteSpace(query)) return results;
+            if (!HasApiKey || string.IsNullOrWhiteSpace(query) || IsCircuitOpen || !_isOnline()) return results;
             string type = mediaType == "tv" ? "tv" : "movie";
             try
             {
                 var response = await _api.GetStringAsync(Url($"/search/{type}?query={Uri.EscapeDataString(query)}&include_adult=false"), ct);
                 response.EnsureSuccess();
+                NoteSuccess();
                 var obj = JObject.Parse(response.Body);
                 if (obj["results"] is JArray arr)
                     foreach (var r in arr)
                         results.Add(ParseCandidate(r, type));
             }
-            catch (Exception ex) { _log($"TMDb search failed for '{query}': {ex.Message}", "WARN"); }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                NoteFailure();
+                _log($"TMDb search failed for '{query}': {ex.Message}", "WARN");
+            }
             return results;
         }
 
         /// <summary>
-        /// Best automatic match: exact normalised title ≫ same year ≫ popularity.
-        /// Returns null when nothing scores well enough (title stays unmatched rather
-        /// than being matched to the wrong film — see SCHEMA §5).
+        /// Scores one candidate against what is known about the folder on disk.
+        /// Exact normalised title ≫ year ≫ format hint ≫ popularity. The format
+        /// hint separates same-name animated vs live-action titles (TMDb search
+        /// results carry genre_ids; 16 = Animation) when the folder name says so.
+        /// Extracted as a pure function so the disambiguation rules are testable
+        /// without network access.
         /// </summary>
-        public async Task<TmdbCandidate?> SearchBestAsync(string title, int? year, string type, CancellationToken ct = default)
+        public static double ScoreCandidate(TmdbCandidate candidate, string wantedKey, int? year, string? formatHint)
+        {
+            double score = 0;
+            string key = TitleNormalizer.Normalize(candidate.Title);
+            if (key == wantedKey && wantedKey.Length > 0) score += 100;
+            else if (key.Length > 0 && wantedKey.Length > 0 && (key.Contains(wantedKey) || wantedKey.Contains(key))) score += 40;
+
+            if (year.HasValue && candidate.Year.HasValue)
+            {
+                int diff = Math.Abs(candidate.Year.Value - year.Value);
+                score += diff == 0 ? 50 : diff == 1 ? 25 : diff == 2 ? 8 : -60;
+            }
+
+            if (!string.IsNullOrWhiteSpace(formatHint) && candidate.HasGenreInfo)
+            {
+                bool hintAnimated = string.Equals(formatHint, "animated", StringComparison.OrdinalIgnoreCase);
+                bool hintLiveAction = string.Equals(formatHint, "live-action", StringComparison.OrdinalIgnoreCase);
+                if (hintAnimated) score += candidate.IsAnimation ? 45 : -45;
+                else if (hintLiveAction) score += candidate.IsAnimation ? -45 : 45;
+            }
+
+            score += Math.Min(10, Math.Max(0, candidate.Popularity) / 500.0);
+            return score;
+        }
+
+        /// <summary>
+        /// Best automatic match for a folder that may share its name with other
+        /// titles (remakes, an animated series vs a live-action one): exact
+        /// normalised title ≫ same year ≫ format hint ≫ popularity, and returns
+        /// null when nothing scores well enough (title stays unmatched rather
+        /// than being matched to the wrong film — see SCHEMA §5).
+        /// Beyond title/year/format scoring, when several near-tied candidates
+        /// remain for a series and the on-disk season/episode footprint is known,
+        /// the top candidates' details are fetched and scored by season count
+        /// (exact match is a strong signal; a mismatch is only a modest penalty
+        /// because a library folder can legitimately hold a partial series).
+        /// </summary>
+        public async Task<TmdbCandidate?> SearchBestAsync(
+            string title, int? year, string type, CancellationToken ct = default,
+            int? seasonsOnDisk = null, int? episodeCountOnDisk = null, string? formatHint = null,
+            Func<string, int, CancellationToken, Task<TmdbDetail?>>? detailFetcher = null,
+            IReadOnlyCollection<int>? excludeTmdbIds = null)
         {
             var candidates = await SearchAsync(title, type, ct);
             if (candidates.Count == 0) return null;
 
-            string wanted = TitleNormalizer.Normalize(title);
-            foreach (var c in candidates)
+            // A folder twin that shares title+type may already own a TMDb id
+            // (e.g. the animated vs live-action series, or two folders that
+            // only differ by on-disk seasons). Never assign the same id to
+            // both: match against the remaining candidates, and leave this
+            // folder unmatched when nothing distinct is left (manual pick).
+            var pool = candidates;
+            if (excludeTmdbIds != null && excludeTmdbIds.Count > 0)
             {
-                double score = 0;
-                string key = TitleNormalizer.Normalize(c.Title);
-                if (key == wanted) score += 100;
-                else if (key.Length > 0 && (key.Contains(wanted) || wanted.Contains(key))) score += 40;
-
-                if (year.HasValue && c.Year.HasValue)
+                var excluded = excludeTmdbIds as HashSet<int> ?? new HashSet<int>(excludeTmdbIds);
+                pool = candidates.Where(c => !excluded.Contains(c.Id)).ToList();
+                if (pool.Count == 0)
                 {
-                    int diff = Math.Abs(c.Year.Value - year.Value);
-                    score += diff == 0 ? 50 : diff == 1 ? 25 : diff == 2 ? 8 : -60;
+                    _log($"No distinct TMDb match left for '{title}' (another same-name folder already owns every result).", "WARN");
+                    return null;
                 }
-                score += Math.Min(10, c.Popularity / 500.0);
-                c.MatchScore = score;
             }
 
-            var best = candidates.OrderByDescending(c => c.MatchScore).First();
+            string wanted = TitleNormalizer.Normalize(title);
+            foreach (var c in pool)
+                c.MatchScore = ScoreCandidate(c, wanted, year, formatHint);
+
+            bool isTv = string.Equals(type, "tv", StringComparison.OrdinalIgnoreCase);
+            var ranked = pool.OrderByDescending(c => c.MatchScore).ToList();
+
+            // Season/episode disambiguation: only worth detail fetches when the
+            // result is genuinely ambiguous (near-tied top candidates) and we
+            // actually know something about the folder's season footprint.
+            if (isTv && detailFetcher != null && (seasonsOnDisk.HasValue || episodeCountOnDisk.HasValue) && ranked.Count > 1)
+            {
+                double top = ranked[0].MatchScore;
+                var contenders = ranked.Where(c => c.MatchScore >= top - 40).Take(5).ToList();
+                if (contenders.Count > 1)
+                {
+                    foreach (var contender in contenders)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        TmdbDetail? detail = null;
+                        try { detail = await detailFetcher(contender.MediaType, contender.Id, ct); }
+                        catch (OperationCanceledException) { throw; }
+                        catch { /* detail fetch is best-effort disambiguation only */ }
+                        if (detail == null) continue;
+
+                        if (seasonsOnDisk.HasValue && detail.NumberOfSeasons.HasValue)
+                        {
+                            int diff = Math.Abs(detail.NumberOfSeasons.Value - seasonsOnDisk.Value);
+                            contender.MatchScore += diff == 0 ? 60 : diff == 1 ? 20 : diff == 2 ? 0 : -15;
+                        }
+                        if (episodeCountOnDisk.HasValue && detail.NumberOfEpisodes.HasValue && episodeCountOnDisk.Value > 0)
+                        {
+                            // On-disk episodes can be a subset of the full series,
+                            // so only reward closeness, never heavily penalise.
+                            double ratio = (double)episodeCountOnDisk.Value / Math.Max(1, detail.NumberOfEpisodes.Value);
+                            if (ratio is >= 0.8 and <= 1.05) contender.MatchScore += 15;
+                        }
+                        // Detail genres are authoritative when search genre_ids
+                        // were missing: apply the format hint against them.
+                        if (!string.IsNullOrWhiteSpace(formatHint) && !contender.HasGenreInfo && detail.Genres != null)
+                        {
+                            bool isAnimation = detail.Genres.Any(g => string.Equals(g, "Animation", StringComparison.OrdinalIgnoreCase));
+                            bool hintAnimated = string.Equals(formatHint, "animated", StringComparison.OrdinalIgnoreCase);
+                            if (hintAnimated) contender.MatchScore += isAnimation ? 45 : -45;
+                            else if (string.Equals(formatHint, "live-action", StringComparison.OrdinalIgnoreCase))
+                                contender.MatchScore += isAnimation ? -45 : 45;
+                        }
+                        ranked = pool.OrderByDescending(c => c.MatchScore).ToList();
+                    }
+                }
+            }
+
+            var best = ranked[0];
             if (best.MatchScore < 65)
             {
                 _log($"No confident TMDb match for '{title}' (best '{best.Title}' {best.MatchScore:0}).", "WARN");
@@ -92,7 +246,7 @@ namespace ShowStasher.Viewer.Services
         // ---------------- Full detail ----------------
         public async Task<TmdbDetail?> GetDetailsAsync(string mediaType, int tmdbId, CancellationToken ct = default)
         {
-            if (!HasApiKey || tmdbId <= 0) return null;
+            if (!HasApiKey || tmdbId <= 0 || IsCircuitOpen || !_isOnline()) return null;
             string type = mediaType == "tv" ? "tv" : "movie";
             string append = type == "movie"
                 ? "videos,credits,similar,recommendations,release_dates,keywords"
@@ -103,6 +257,7 @@ namespace ShowStasher.Viewer.Services
                 var response = await _api.GetStringAsync(Url($"/{type}/{tmdbId}?append_to_response={append}"), ct);
                 if (response.StatusCode == HttpStatusCode.NotFound) return null;
                 response.EnsureSuccess();
+                NoteSuccess();
                 var obj = JObject.Parse(response.Body);
 
                 var detail = new TmdbDetail
@@ -148,8 +303,10 @@ namespace ShowStasher.Viewer.Services
                 }
                 return detail;
             }
+            catch (OperationCanceledException) { throw; }
             catch (Exception ex)
             {
+                NoteFailure();
                 _log($"TMDb detail failed for {type}/{tmdbId}: {ex.Message}", "WARN");
                 return null;
             }
@@ -162,10 +319,12 @@ namespace ShowStasher.Viewer.Services
             if (!HasApiKey) return results;
             for (int page = 1; page <= pages; page++)
             {
+                if (IsCircuitOpen || !_isOnline()) break;
                 try
                 {
                     var response = await _api.GetStringAsync(Url($"/trending/all/{window}?page={page}"), ct);
                     response.EnsureSuccess();
+                    NoteSuccess();
                     var obj = JObject.Parse(response.Body);
                     if (obj["results"] is JArray arr)
                         foreach (var r in arr)
@@ -175,7 +334,13 @@ namespace ShowStasher.Viewer.Services
                             results.Add(ParseCandidate(r, mt));
                         }
                 }
-                catch (Exception ex) { _log($"TMDb trending failed: {ex.Message}", "WARN"); break; }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex)
+                {
+                    NoteFailure();
+                    _log($"TMDb trending failed: {ex.Message}", "WARN");
+                    break;
+                }
             }
             return results;
         }
@@ -184,11 +349,12 @@ namespace ShowStasher.Viewer.Services
         public async Task<Dictionary<int, string>> GetSeasonEpisodeTitlesAsync(int tvId, int season, CancellationToken ct = default)
         {
             var map = new Dictionary<int, string>();
-            if (!HasApiKey || tvId <= 0) return map;
+            if (!HasApiKey || tvId <= 0 || IsCircuitOpen || !_isOnline()) return map;
             try
             {
                 var response = await _api.GetStringAsync(Url($"/tv/{tvId}/season/{season}"), ct);
                 response.EnsureSuccess();
+                NoteSuccess();
                 var episodes = JObject.Parse(response.Body)["episodes"] as JArray;
                 if (episodes == null) return map;
                 foreach (var ep in episodes)
@@ -201,7 +367,12 @@ namespace ShowStasher.Viewer.Services
                     map[num] = name;
                 }
             }
-            catch (Exception ex) { _log($"TMDb season {season} failed for tv/{tvId}: {ex.Message}", "WARN"); }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                NoteFailure();
+                _log($"TMDb season {season} failed for tv/{tvId}: {ex.Message}", "WARN");
+            }
             return map;
         }
 
@@ -219,6 +390,9 @@ namespace ShowStasher.Viewer.Services
                 Overview = r["overview"]?.ToString() ?? string.Empty,
                 VoteAverage = r["vote_average"]?.ToObject<double>() ?? 0,
                 Popularity = r["popularity"]?.ToObject<double>() ?? 0,
+                GenreIds = (r["genre_ids"] as JArray)?
+                    .Select(g => g.ToObject<int>()).ToList() ?? new List<int>(),
+                OriginalLanguage = r["original_language"]?.ToString() ?? string.Empty,
             };
         }
 

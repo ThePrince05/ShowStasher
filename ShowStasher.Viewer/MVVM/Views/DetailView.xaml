@@ -1,6 +1,7 @@
 <UserControl x:Class="ShowStasher.Viewer.MVVM.Views.DetailView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:beh="clr-namespace:ShowStasher.Viewer.Behaviors"
              Background="{StaticResource NdBg}">
     <ScrollViewer x:Name="DetailScroller" Style="{StaticResource ThinScrollViewer}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                   PreviewMouseWheel="OnPreviewMouseWheel" Loaded="OnLoaded" ScrollChanged="OnScrollChanged">
@@ -144,7 +145,7 @@
                 <!-- More like this (owned only) -->
                 <StackPanel Visibility="{Binding HasMoreLikeThis, Converter={StaticResource BoolToVisibility}}" Margin="0,26,0,0">
                     <TextBlock Style="{StaticResource SectionTitle}" Text="More like this — in your library" Margin="0,0,0,8" />
-                    <ListBox Style="{StaticResource PosterRail}" ItemsSource="{Binding MoreLikeThis}" />
+                    <ListBox Style="{StaticResource PosterRail}" beh:AutoScrollBehavior.Enabled="True" ItemsSource="{Binding MoreLikeThis}" />
                 </StackPanel>
 
                 <TextBlock Style="{StaticResource DimText}" FontSize="12" Margin="0,24,0,0"

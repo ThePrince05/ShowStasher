@@ -52,6 +52,15 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         [ObservableProperty] private string _tvPath = string.Empty;
         [ObservableProperty] private string _tmdbApiKey = string.Empty;
 
+        partial void OnMoviesPathChanged(string value) => OnPropertyChanged(nameof(LoadingSubtitle));
+        partial void OnTvPathChanged(string value) => OnPropertyChanged(nameof(LoadingSubtitle));
+
+        /// <summary>Subtitle on the loading overlay (real paths once settings are read).</summary>
+        public string LoadingSubtitle =>
+            string.IsNullOrWhiteSpace(MoviesPath) && string.IsNullOrWhiteSpace(TvPath)
+                ? "Preparing your library, artwork and details…"
+                : $"Preparing your library from {MoviesPath} and {TvPath}…";
+
         public bool IsFileWatched(string filePath) =>
             !string.IsNullOrEmpty(filePath) && _watchedFiles.Contains(filePath);
         [ObservableProperty] private string _selectedNav = "Home";
@@ -135,42 +144,113 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
 
                 _initialized = true;
 
-                // 1) Instant paint from the last scan index, if any.
+                // Probe connectivity in parallel with the scan: a live network
+                // interface with no route to the internet would otherwise make
+                // every metadata/image request wait out its HTTP timeout.
+                var onlineProbe = NetworkState.ProbeAsync();
+
+                // 1) Instant paint from the last scan index (still behind the
+                //    loading overlay; the fresh scan below replaces it).
                 var indexed = await _db.LoadLibraryIndexAsync();
                 if (indexed.Count > 0)
                 {
                     SetLibrary(indexed);
                     await ApplyCachedMetadataAsync(indexed);
-                    Log($"Loaded {indexed.Count} titles from the last scan.", "INFO");
+                    Log($"Loaded {indexed.Count:N0} titles from the last scan.", "INFO");
                 }
 
-                // 2) Start background enrichment NOW (on the index objects).
-                //    Everything it learns is persisted to the DB immediately, so
-                //    it is not wasted when the fresh scan below replaces the
-                //    title objects - the post-scan cache apply picks it all up.
-                //    Waiting for the scan first delayed metadata (and with it
-                //    genre/language/anime filtering) by a minute or more.
-                _ = Task.Run(async () =>
+                // 2) Fresh scan while the loading overlay stays up.
+                Log("Scanning library folders…", "INFO");
+                await RescanAsync();
+
+                bool online = await onlineProbe;
+
+                // 3) Match every not-yet-matched title (awaited so the loading
+                //    screen does not hand over to a half-matched library).
+                if (online && _tmdb.HasApiKey)
                 {
                     await EnrichLibraryAsync(_enrichCts.Token);
-                    await Home.RefreshAsync();
-                });
-
-                // 3) Fresh scan (never blocks the visible UI).
-                await RescanAsync();
-                _ = Home.RefreshAsync();
-
-                // Initialise complete: dismiss the loading overlay (enrichment
-                // continues in the background behind the footer progress bar).
-                if (Application.Current?.Dispatcher is { } dispatcher)
-                    await dispatcher.InvokeAsync(() => IsLoading = false);
+                }
+                else if (!online)
+                {
+                    Log("No internet connection — skipping online matching; using cached artwork and details.", "WARN");
+                }
                 else
+                {
+                    Log("No TMDb API key — skipping online matching; showing cached artwork and local titles.", "WARN");
+                }
+
+                // 4) Physically cache poster/backdrop files for every title so
+                //    the rails paint immediately and the library still shows
+                //    artwork with no internet later.
+                await PrefetchLibraryImagesAsync();
+
+                // 5) Build Home (hero + rails) and wait for its images to decode
+                //    plus secondary pages so navigation needs no further wait.
+                await Home.RefreshAsync();
+                await WatchLater.RefreshAsync();
+                await LoadPostersAsync(Browse.Items.ToList());
+
+                // 6) Everything is ready: dismiss the loading overlay.
+                if (Application.Current?.Dispatcher is { } dispatcher)
+                    await dispatcher.InvokeAsync(() =>
+                    {
+                        ProgressValue = 0;
+                        StatusText = $"Ready — {LibrarySummary}";
+                        IsLoading = false;
+                    });
+                else
+                {
                     IsLoading = false;
+                }
             }
+            catch (OperationCanceledException) { }
             catch (Exception ex)
             {
                 Log($"Startup failed: {ex.Message}", "ERROR");
                 try { IsLoading = false; } catch { }
+            }
+        }
+
+        private async Task PrefetchLibraryImagesAsync()
+        {
+            if (_posters == null) return;
+            var snapshot = LibrarySnapshot();
+            if (snapshot.Count == 0) return;
+
+            bool online = NetworkState.IsOnline;
+            Log($"Caching artwork for {snapshot.Count:N0} titles…", "INFO");
+            IsBusy = true;
+            ProgressValue = 0;
+            int lastPercent = -1;
+            void Report(int done, int total)
+            {
+                if (total <= 0) return;
+                int percent = (int)Math.Round(100.0 * done / total);
+                if (percent == lastPercent) return;
+                lastPercent = percent;
+                double value = percent;
+                string text = $"Caching artwork… {done:N0} / {total:N0}";
+                var dispatcher = Application.Current?.Dispatcher;
+                if (dispatcher == null) { StatusText = text; ProgressValue = value; return; }
+                dispatcher.InvokeAsync(() => { StatusText = text; ProgressValue = value; });
+            }
+
+            try
+            {
+                var (cached, total) = await _posters.PrefetchImagesAsync(
+                    snapshot,
+                    allowNetwork: online,
+                    includeBackdrops: true,
+                    onProgress: Report,
+                    cancellationToken: _enrichCts?.Token ?? default);
+                Log($"Artwork cached: {cached:N0} / {total:N0} image files ready{(online ? string.Empty : " (offline)")}.", "INFO");
+            }
+            finally
+            {
+                if (Application.Current?.Dispatcher is { } dispatcher)
+                    await dispatcher.InvokeAsync(() => { IsBusy = false; ProgressValue = 0; });
+                else { IsBusy = false; ProgressValue = 0; }
             }
         }
 
@@ -251,38 +331,136 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
             lock (_library) return _library.ToList();
         }
 
-        /// <summary>Applies legacy organiser cache + shared matches + detail cache (no network).</summary>
+        private sealed record DuplicateGroupInfo(int GroupCount, int SameYearCount);
+
+        /// <summary>
+        /// For each folder, how many folders in the library share its
+        /// LookupKey+type (organiser cache key) and how many of those also share
+        /// its folder year. Used to decide whether shared metadata stored under
+        /// that key can be trusted for this specific folder.
+        /// </summary>
+        private static Dictionary<string, DuplicateGroupInfo> BuildDuplicateGroups(IReadOnlyList<LibraryTitle> titles)
+        {
+            var result = new Dictionary<string, DuplicateGroupInfo>(StringComparer.OrdinalIgnoreCase);
+            var groups = titles.GroupBy(t =>
+                $"{(t.LookupKey ?? string.Empty).Trim().ToLowerInvariant()}|{(t.Type == "Series" ? "series" : "movie")}",
+                StringComparer.OrdinalIgnoreCase);
+            foreach (var group in groups)
+            {
+                var list = group.ToList();
+                int count = list.Count;
+                foreach (var title in list)
+                {
+                    int? year = title.ParsedYear ?? title.Year;
+                    int sameYear = year.HasValue
+                        ? list.Count(other => (other.ParsedYear ?? other.Year) == year)
+                        : 1;
+                    if (!string.IsNullOrEmpty(title.FolderPath))
+                        result[title.FolderPath] = new DuplicateGroupInfo(count, sameYear);
+                }
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// True when no other library folder shares this folder's shared-cache
+        /// key (LookupKey+type), so writing MetadataMatches cannot clobber a twin.
+        /// </summary>
+        private bool IsUniqueLookupGroup(LibraryTitle title)
+        {
+            string organiserType = title.Type == "Series" ? "series" : "movie";
+            return LibrarySnapshot().Count(t =>
+                string.Equals(t.Type, title.Type, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(t.LookupKey, title.LookupKey, StringComparison.OrdinalIgnoreCase)) <= 1;
+        }
+
+        /// <summary>
+        /// Applies legacy organiser cache + shared matches + detail cache (no network).
+        /// Same-name folders (different year, or animated vs live-action) are
+        /// resolved per-folder via ViewerMetadataMatches and duplicate-aware
+        /// shared-metadata guards so twins never inherit each other's match.
+        /// </summary>
         public async Task ApplyCachedMetadataAsync(IReadOnlyList<LibraryTitle> titles)
         {
             if (_db == null) return;
+
+            var viewerMatches = await _db.GetAllViewerMatchesAsync();
+            var viewerByFolder = new Dictionary<string, ViewerMatchRecord>(StringComparer.OrdinalIgnoreCase);
+            var viewerByIdentity = new Dictionary<string, ViewerMatchRecord>(StringComparer.OrdinalIgnoreCase);
+            foreach (var match in viewerMatches)
+            {
+                if (!string.IsNullOrWhiteSpace(match.FolderPath))
+                    viewerByFolder[match.FolderPath] = match;
+                if (!string.IsNullOrWhiteSpace(match.IdentityKey) && !viewerByIdentity.ContainsKey(match.IdentityKey))
+                    viewerByIdentity[match.IdentityKey] = match;
+            }
+            var duplicateGroups = BuildDuplicateGroups(titles);
+
             foreach (var title in titles)
             {
                 string organiserType = title.Type == "Series" ? "series" : "movie";
-                var legacy = await _db.GetLegacyMetadataAsync(title.LookupKey, organiserType);
-                var match = await _db.GetMetadataMatchAsync(title.LookupKey, organiserType);
-                TmdbDetail? detail = null;
-                if (match != null)
-                    detail = await _db.GetDetailCacheAsync(match.ProviderId, title.TmdbMediaType, allowStaleSchema: true);
-
+                var dup = duplicateGroups.TryGetValue(title.FolderPath, out var info)
+                    ? info
+                    : new DuplicateGroupInfo(1, 1);
                 var t = title;
-                await Application.Current.Dispatcher.InvokeAsync(() =>
+
+                ViewerMatchRecord? viewerMatch = null;
+                if (!string.IsNullOrEmpty(t.FolderPath))
+                    viewerByFolder.TryGetValue(t.FolderPath, out viewerMatch);
+                if (viewerMatch == null && !string.IsNullOrEmpty(t.IdentityKey))
+                    viewerByIdentity.TryGetValue(t.IdentityKey, out viewerMatch);
+
+                var legacy = await _db.GetLegacyMetadataAsync(t.LookupKey, organiserType);
+                bool applyLegacy = legacy != null &&
+                    LibraryTitle.CanUseSharedMetadata(t, legacy.Year, dup.GroupCount, dup.SameYearCount);
+
+                MetadataMatchRecord? sharedMatch = null;
+                if (viewerMatch == null)
                 {
-                    if (legacy != null)
+                    var candidate = await _db.GetMetadataMatchAsync(t.LookupKey, organiserType);
+                    if (candidate != null &&
+                        LibraryTitle.CanUseSharedMetadata(t, candidate.Year, dup.GroupCount, dup.SameYearCount))
+                        sharedMatch = candidate;
+                }
+
+                int? tmdbId = viewerMatch?.ProviderId ?? sharedMatch?.ProviderId;
+                string matchedTitle = viewerMatch?.Title ?? sharedMatch?.Title ?? string.Empty;
+                int? matchedYear = viewerMatch?.Year ?? sharedMatch?.Year;
+
+                TmdbDetail? detail = null;
+                if (tmdbId.HasValue)
+                    detail = await _db.GetDetailCacheAsync(tmdbId.Value, t.TmdbMediaType, allowStaleSchema: true);
+
+                void Apply()
+                {
+                    if (applyLegacy && legacy != null)
                         t.ApplyLegacy(legacy.Title, legacy.Year, legacy.Synopsis, legacy.Cast, legacy.Rating, legacy.Pg, legacy.PosterUrl);
-                    if (match != null)
+                    if (tmdbId.HasValue)
                     {
-                        t.TmdbId = match.ProviderId;
-                        if (detail != null) t.ApplyDetail(detail);
-                        else t.IsMatched = true;
+                        t.TmdbId = tmdbId.Value;
+                        if (detail != null)
+                        {
+                            t.ApplyDetail(detail);
+                        }
+                        else
+                        {
+                            t.IsMatched = true;
+                            if (!string.IsNullOrWhiteSpace(matchedTitle)) t.Title = matchedTitle;
+                            if (matchedYear.HasValue) t.Year = matchedYear;
+                        }
                     }
                     if (t.Year == null) t.Year = t.ParsedYear;
                     t.RefreshComputed();
-                });
+                }
+
+                var dispatcher = Application.Current?.Dispatcher;
+                if (dispatcher == null) Apply();
+                else await dispatcher.InvokeAsync(Apply);
             }
             Browse.RefreshGenres();
         }
 
-        /// <summary>Background auto-match + detail fetch for every title without a TMDb id.</summary>
+        /// <summary>Match + fetch details for every title without a TMDb id (or missing schema-v2 metadata).</summary>
         public async Task EnrichLibraryAsync(CancellationToken ct)
         {
             if (_tmdb == null || !_tmdb.HasApiKey || _db == null) return;
@@ -291,10 +469,15 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                 .OrderBy(t => t.DisplayTitle, StringComparer.OrdinalIgnoreCase)
                 .ToList();
             if (pending.Count == 0) return;
+            if (!NetworkState.IsOnline)
+            {
+                Log("No internet connection — skipping online matching; using cached artwork and details.", "WARN");
+                return;
+            }
 
-            Log($"Matching artwork/metadata for {pending.Count} titles in the background…", "INFO");
+            Log($"Matching artwork/metadata for {pending.Count:N0} titles…", "INFO");
             IsBusy = true;
-            int done = 0;
+            int done = 0, skippedOffline = 0;
             try
             {
                 var gate = new SemaphoreSlim(4, 4);
@@ -303,6 +486,11 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                     await gate.WaitAsync(ct);
                     try
                     {
+                        if (_tmdb.IsCircuitOpen || !NetworkState.IsOnline)
+                        {
+                            Interlocked.Increment(ref skippedOffline);
+                            return;
+                        }
                         await EnrichTitleAsync(title, ct);
                     }
                     finally
@@ -325,7 +513,10 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                     }
                 });
                 await Task.WhenAll(tasks);
-                Log($"Enrichment complete — {LibrarySnapshot().Count(t => t.TmdbId.HasValue):N0} titles matched on TMDb.", "INFO");
+                if (Volatile.Read(ref skippedOffline) > 0)
+                    Log($"Network unreachable — stopped matching early ({skippedOffline:N0} titles left for a later launch). Cached artwork and metadata remain available offline.", "WARN");
+                else
+                    Log($"Enrichment complete — {LibrarySnapshot().Count(t => t.TmdbId.HasValue):N0} titles matched on TMDb.", "INFO");
             }
             catch (OperationCanceledException) { }
             catch (Exception ex) { Log($"Enrichment stopped: {ex.Message}", "WARN"); }
@@ -348,9 +539,47 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
             LibrarySnapshot().FirstOrDefault(t =>
                 string.Equals(t.FolderPath, captured.FolderPath, StringComparison.OrdinalIgnoreCase)) ?? captured;
 
+        private readonly Dictionary<string, SemaphoreSlim> _matchGroupLocks = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// A gate shared by every folder with the same title+type when the library
+        /// contains more than one of them; auto-matching runs one at a time per
+        /// group so the second twin can see the TMDb id the first one claimed.
+        /// </summary>
+        private SemaphoreSlim? GetDuplicateGroupLock(LibraryTitle title)
+        {
+            var snapshot = LibrarySnapshot();
+            int siblings = snapshot.Count(t =>
+                string.Equals(t.Type, title.Type, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(t.LookupKey, title.LookupKey, StringComparison.OrdinalIgnoreCase));
+            if (siblings <= 1) return null;
+            string key = $"{(title.Type == "Series" ? "series" : "movie")}|{title.LookupKey}".ToLowerInvariant();
+            lock (_matchGroupLocks)
+            {
+                if (!_matchGroupLocks.TryGetValue(key, out var gate))
+                    _matchGroupLocks[key] = gate = new SemaphoreSlim(1, 1);
+                return gate;
+            }
+        }
+
+        private HashSet<int> GetSiblingMatchedTmdbIds(LibraryTitle title)
+        {
+            var ids = new HashSet<int>();
+            foreach (var t in LibrarySnapshot())
+            {
+                if (string.Equals(t.FolderPath, title.FolderPath, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!string.Equals(t.Type, title.Type, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!string.Equals(t.LookupKey, title.LookupKey, StringComparison.OrdinalIgnoreCase)) continue;
+                if (t.TmdbId.HasValue) ids.Add(t.TmdbId.Value);
+            }
+            return ids;
+        }
+
         public async Task<bool> EnrichTitleAsync(LibraryTitle title, CancellationToken ct = default)
         {
-            if (_tmdb == null || _db == null) return false;
+            if (_tmdb == null || _db == null || _tmdb.IsCircuitOpen || !NetworkState.IsOnline) return false;
+            SemaphoreSlim? groupLock = null;
+            bool lockTaken = false;
             try
             {
                 // Already matched, but the cached detail predates schema v2
@@ -372,11 +601,51 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                     }
                     return existing != null;
                 }
-                var best = await _tmdb.SearchBestAsync(title.ParsedTitleOrFolder(), title.ParsedYear ?? title.Year, title.TmdbMediaType, ct);
+
+                // Same-name folders (different years / animated vs live-action)
+                // must be matched one at a time so the second one excludes the
+                // first one's TMDb id instead of taking the same candidate.
+                groupLock = GetDuplicateGroupLock(title);
+                if (groupLock != null)
+                {
+                    await groupLock.WaitAsync(ct);
+                    lockTaken = true;
+                }
+                if (title.TmdbId.HasValue) return true;
+                if (_tmdb.IsCircuitOpen || !NetworkState.IsOnline) return false;
+
+                // Series folders can be matched more reliably when the on-disk
+                // footprint (season/episode count) and the folder's format hint
+                // separate same-name twins (remake vs original, animated vs
+                // live-action). The extra detail fetch only runs when the
+                // search results are genuinely near-tied.
+                int? seasonsOnDisk = null, episodeCountOnDisk = null;
+                if (title.Type == "Series")
+                {
+                    if (title.SeasonsOnDisk.Count > 0) seasonsOnDisk = title.SeasonsOnDisk.Count;
+                    if (title.FileCount > 0) episodeCountOnDisk = title.FileCount;
+                }
+                var siblingIds = GetSiblingMatchedTmdbIds(title);
+                var best = await _tmdb.SearchBestAsync(
+                    title.ParsedTitleOrFolder(),
+                    title.ParsedYear ?? title.Year,
+                    title.TmdbMediaType,
+                    ct,
+                    seasonsOnDisk,
+                    episodeCountOnDisk,
+                    title.FormatHint,
+                    (mediaType, id, token) => _recommendations!.GetDetailCachedOrFetchAsync(mediaType, id, token),
+                    siblingIds.Count > 0 ? siblingIds : null);
                 if (best == null) return false;
 
-                await _db.SaveMetadataMatchAsync(title.LookupKey, title.Type == "Series" ? "series" : "movie",
-                    best.Id, best.Title, best.Year);
+                string organiserType = title.Type == "Series" ? "series" : "movie";
+                // Folder-exact match is authoritative (twins never clobber each
+                // other); the shared organiser table is only updated when this
+                // folder is the sole owner of its LookupKey+type.
+                await _db.SaveViewerMatchAsync(title.FolderPath, title.IdentityKey, title.LookupKey,
+                    organiserType, best.Id, best.Title, best.Year, title.FormatHint);
+                if (IsUniqueLookupGroup(title))
+                    await _db.SaveMetadataMatchAsync(title.LookupKey, organiserType, best.Id, best.Title, best.Year);
 
                 var detail = await _recommendations!.GetDetailCachedOrFetchAsync(title.TmdbMediaType, best.Id, ct);
                 var currentTitle = CurrentFor(title);
@@ -409,13 +678,20 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                 Log($"Matching '{title.DisplayTitle}' failed: {ex.Message}", "WARN");
                 return false;
             }
+            finally
+            {
+                if (lockTaken) groupLock?.Release();
+            }
         }
 
         public async Task ApplyManualMatchAsync(LibraryTitle title, TmdbCandidate candidate)
         {
             if (_db == null) return;
-            await _db.SaveMetadataMatchAsync(title.LookupKey, title.Type == "Series" ? "series" : "movie",
-                candidate.Id, candidate.Title, candidate.Year);
+            string organiserType = title.Type == "Series" ? "series" : "movie";
+            await _db.SaveViewerMatchAsync(title.FolderPath, title.IdentityKey, title.LookupKey,
+                organiserType, candidate.Id, candidate.Title, candidate.Year, title.FormatHint);
+            if (IsUniqueLookupGroup(title))
+                await _db.SaveMetadataMatchAsync(title.LookupKey, organiserType, candidate.Id, candidate.Title, candidate.Year);
             var detail = _recommendations != null
                 ? await _recommendations.GetDetailCachedOrFetchAsync(candidate.MediaType, candidate.Id)
                 : null;
@@ -423,6 +699,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
             {
                 title.TmdbId = candidate.Id;
                 title.IsMatched = true;
+                title.PosterLoadedUrl = string.Empty;
                 title.PosterImage = null;
                 title.BackdropImage = null;
                 if (detail != null) title.ApplyDetail(detail);
@@ -661,6 +938,18 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         public void RequestPosters(IEnumerable<LibraryTitle> titles)
         {
             foreach (var t in titles) _ = LoadPosterAsync(t);
+        }
+
+        /// <summary>Awaits poster loading/decoding for a set of titles (used before dismissing the loading overlay).</summary>
+        public async Task LoadPostersAsync(IEnumerable<LibraryTitle> titles)
+        {
+            var tasks = titles
+                .Where(t => t != null)
+                .Distinct()
+                .Select(LoadPosterAsync)
+                .ToList();
+            if (tasks.Count == 0) return;
+            await Task.WhenAll(tasks);
         }
 
         public void OpenTitle(LibraryTitle? title)

@@ -31,7 +31,26 @@ namespace ShowStasher.Viewer.Services
     }
 
     /// <summary>
-    /// Opens the SAME %APPDATA%\ShowStasher\Database.db as the organiser app.
+    /// Viewer-owned match keyed by the exact library FOLDER (plus its
+    /// discriminated IdentityKey: title+type+folder year+format hint). The
+    /// shared MetadataMatches table is keyed by title+type only, so two
+    /// same-name folders (different years, or animated vs live-action) clobber
+    /// each other's row there; this table is the Viewer's authoritative record.
+    /// </summary>
+    public sealed class ViewerMatchRecord
+    {
+        public string FolderPath { get; set; } = string.Empty;
+        public string IdentityKey { get; set; } = string.Empty;
+        public string LookupKey { get; set; } = string.Empty;
+        public string MediaType { get; set; } = string.Empty; // lower-case organiser vocabulary
+        public int ProviderId { get; set; }
+        public string? Title { get; set; }
+        public int? Year { get; set; }
+        public string? FormatHint { get; set; }
+    }
+
+    /// <summary>
+    /// Opens the SAME %APPDATA%\ShowStasher\ShowStasher.db as the organiser app.
     /// Reuses MediaMetadataCache / Settings / MetadataMatches reads, and adds
     /// DetailCache, LibraryIndex and PlaybackHistory (CREATE IF NOT EXISTS only).
     /// See /SCHEMA.md §4. Never drops or alters organiser tables.
@@ -40,43 +59,92 @@ namespace ShowStasher.Viewer.Services
     {
         private static readonly string AppDataFolder = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ShowStasher");
-        private static readonly string DbFile = Path.Combine(AppDataFolder, "Database.db");
+        // "Database.db" is blocked at this exact path by some security products
+        // (Bitdefender ATD flags the SQLite sidecar names), so use a distinct name.
+        private static readonly string DbFile = Path.Combine(AppDataFolder, "ShowStasher.db");
+        private static readonly string LegacyDbFile = Path.Combine(AppDataFolder, "Database.db");
         private static readonly TimeSpan DetailCacheTtl = TimeSpan.FromDays(30);
 
         private readonly string _connectionString;
         private readonly Action<string, string> _log;
 
-        public ViewerDbService(Action<string, string> log)
+        /// <summary>
+        /// Copies an existing "Database.db" (and its WAL, if any) to the new
+        /// file name the first time the Viewer runs after the rename.
+        /// </summary>
+        private void MigrateLegacyDatabase()
         {
-            _log = log;
-            Directory.CreateDirectory(AppDataFolder);
-            _connectionString = $"Data Source={DbFile}";
+            try
+            {
+                if (File.Exists(DbFile) || !File.Exists(LegacyDbFile))
+                {
+                    return;
+                }
 
-            using var connection = new SqliteConnection(_connectionString);
-            connection.Open();
-            // Prefer WAL, but never let an unavailable WAL sidecar (locked/stale
-            // -shm/-wal from a crashed/killed process) brick startup: fall back
-            // to rollback-journal mode, which only needs the main db file.
+                File.Copy(LegacyDbFile, DbFile);
+                var legacyWal = LegacyDbFile + "-wal";
+                if (File.Exists(legacyWal))
+                {
+                    File.Copy(legacyWal, DbFile + "-wal");
+                }
+
+                _log($"Migrated existing database to {Path.GetFileName(DbFile)}", "INFO");
+            }
+            catch (Exception ex)
+            {
+                _log($"Database migration skipped: {ex.Message}", "WARN");
+            }
+        }
+
+        /// <summary>
+        /// Enables WAL mode and verifies the connection is still usable. Returns
+        /// false when a security filter leaves the WAL files unusable.
+        /// </summary>
+        private static bool TryEnableWal(SqliteConnection connection)
+        {
             try
             {
                 using var pragma = connection.CreateCommand();
                 pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;";
                 pragma.ExecuteNonQuery();
+
+                using var probe = connection.CreateCommand();
+                probe.CommandText = "SELECT count(*) FROM sqlite_master;";
+                probe.ExecuteScalar();
+                return true;
             }
             catch (SqliteException)
             {
+                return false;
+            }
+        }
+
+        public ViewerDbService(Action<string, string> log)
+        {
+            _log = log;
+            Directory.CreateDirectory(AppDataFolder);
+            MigrateLegacyDatabase();
+            _connectionString = $"Data Source={DbFile}";
+
+            using var connection = new SqliteConnection(_connectionString);
+            connection.Open();
+            // Prefer WAL. A security product can accept the pragma yet leave the
+            // WAL unusable, so probe the connection and fall back to rollback
+            // journal mode on a fresh connection if it is broken.
+            if (!TryEnableWal(connection))
+            {
+                connection.Close();
+                connection.Open();
                 try
                 {
                     using var fallback = connection.CreateCommand();
                     fallback.CommandText = "PRAGMA journal_mode=DELETE; PRAGMA busy_timeout=5000;";
                     fallback.ExecuteNonQuery();
+                    _log("WAL unavailable; using rollback journal mode.", "WARN");
                 }
-                catch (SqliteException)
+                catch (SqliteException ex)
                 {
-                    // Stored mode may already be DELETE; busy_timeout alone is enough.
-                    using var timeoutOnly = connection.CreateCommand();
-                    timeoutOnly.CommandText = "PRAGMA busy_timeout=5000;";
-                    timeoutOnly.ExecuteNonQuery();
+                    _log($"Rollback journal mode unavailable: {ex.Message}", "WARN");
                 }
             }
 
@@ -96,6 +164,12 @@ namespace ShowStasher.Viewer.Services
                 LookupKey TEXT NOT NULL, MediaType TEXT NOT NULL, ProviderId INTEGER NOT NULL,
                 Title TEXT, Year INTEGER, UpdatedAt TEXT NOT NULL,
                 PRIMARY KEY (LookupKey, MediaType));
+            CREATE TABLE IF NOT EXISTS ViewerMetadataMatches (
+                FolderPath TEXT PRIMARY KEY, IdentityKey TEXT NOT NULL, LookupKey TEXT,
+                MediaType TEXT NOT NULL, ProviderId INTEGER NOT NULL,
+                Title TEXT, Year INTEGER, FormatHint TEXT, UpdatedAt TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS IX_ViewerMetadataMatches_IdentityKey
+                ON ViewerMetadataMatches (IdentityKey);
 
             CREATE TABLE IF NOT EXISTS DetailCache (
                 TmdbId INTEGER NOT NULL, MediaType TEXT NOT NULL, Json TEXT NOT NULL,
@@ -116,22 +190,26 @@ namespace ShowStasher.Viewer.Services
             ";
             cmd.ExecuteNonQuery();
 
-            // Migration: LibraryIndex.Resolution (4K labelling) on existing DBs.
+            // Migrations: later LibraryIndex columns (4K labelling, format hint)
+            // on existing DBs.
             var inspect = connection.CreateCommand();
             inspect.CommandText = "PRAGMA table_info(LibraryIndex);";
-            bool hasResolution = false;
+            var existingColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             using (var cols = inspect.ExecuteReader())
             {
                 while (cols.Read())
-                {
-                    if (string.Equals(cols.GetString(1), "Resolution", StringComparison.OrdinalIgnoreCase))
-                        hasResolution = true;
-                }
+                    existingColumns.Add(cols.GetString(1));
             }
-            if (!hasResolution)
+            if (!existingColumns.Contains("Resolution"))
             {
                 var alter = connection.CreateCommand();
                 alter.CommandText = "ALTER TABLE LibraryIndex ADD COLUMN Resolution TEXT;";
+                alter.ExecuteNonQuery();
+            }
+            if (!existingColumns.Contains("FormatHint"))
+            {
+                var alter = connection.CreateCommand();
+                alter.CommandText = "ALTER TABLE LibraryIndex ADD COLUMN FormatHint TEXT;";
                 alter.ExecuteNonQuery();
             }
         }
@@ -323,6 +401,100 @@ namespace ShowStasher.Viewer.Services
             catch (Exception ex) { _log($"DB save match failed: {ex.Message}", "WARN"); }
         }
 
+        // ---------------- ViewerMetadataMatches (folder-exact, discriminated) ----------------
+        /// <summary>All folder-specific matches (one bulk read for startup cache painting).</summary>
+        public async Task<List<ViewerMatchRecord>> GetAllViewerMatchesAsync()
+        {
+            var results = new List<ViewerMatchRecord>();
+            try
+            {
+                using var connection = OpenConnection();
+                var command = connection.CreateCommand();
+                command.CommandText = @"
+                    SELECT FolderPath, IdentityKey, LookupKey, MediaType, ProviderId, Title, Year, FormatHint
+                    FROM ViewerMetadataMatches";
+                using var reader = await command.ExecuteReaderAsync();
+                while (await reader.ReadAsync())
+                {
+                    results.Add(new ViewerMatchRecord
+                    {
+                        FolderPath = reader.IsDBNull(0) ? string.Empty : reader.GetString(0),
+                        IdentityKey = reader.IsDBNull(1) ? string.Empty : reader.GetString(1),
+                        LookupKey = reader.IsDBNull(2) ? string.Empty : reader.GetString(2),
+                        MediaType = reader.IsDBNull(3) ? string.Empty : reader.GetString(3),
+                        ProviderId = reader.GetInt32(4),
+                        Title = reader.IsDBNull(5) ? null : reader.GetString(5),
+                        Year = reader.IsDBNull(6) ? null : reader.GetInt32(6),
+                        FormatHint = reader.IsDBNull(7) ? null : reader.GetString(7),
+                    });
+                }
+            }
+            catch (Exception ex) { _log($"DB viewer matches load failed: {ex.Message}", "WARN"); }
+            return results;
+        }
+
+        /// <summary>Exact-folder match first, then the discriminated IdentityKey (survives a folder move to another root).</summary>
+        public async Task<ViewerMatchRecord?> GetViewerMatchAsync(string folderPath, string identityKey)
+        {
+            try
+            {
+                using var connection = OpenConnection();
+                const string sql = @"
+                    SELECT FolderPath, IdentityKey, LookupKey, MediaType, ProviderId, Title, Year, FormatHint
+                    FROM ViewerMetadataMatches WHERE FolderPath = @folder OR IdentityKey = @identity
+                    ORDER BY (FolderPath = @folder) DESC LIMIT 1";
+                var command = connection.CreateCommand();
+                command.CommandText = sql;
+                command.Parameters.AddWithValue("@folder", folderPath ?? string.Empty);
+                command.Parameters.AddWithValue("@identity", identityKey ?? string.Empty);
+                using var reader = await command.ExecuteReaderAsync();
+                if (!await reader.ReadAsync()) return null;
+                return new ViewerMatchRecord
+                {
+                    FolderPath = reader.IsDBNull(0) ? string.Empty : reader.GetString(0),
+                    IdentityKey = reader.IsDBNull(1) ? string.Empty : reader.GetString(1),
+                    LookupKey = reader.IsDBNull(2) ? string.Empty : reader.GetString(2),
+                    MediaType = reader.IsDBNull(3) ? string.Empty : reader.GetString(3),
+                    ProviderId = reader.GetInt32(4),
+                    Title = reader.IsDBNull(5) ? null : reader.GetString(5),
+                    Year = reader.IsDBNull(6) ? null : reader.GetInt32(6),
+                    FormatHint = reader.IsDBNull(7) ? null : reader.GetString(7),
+                };
+            }
+            catch (Exception ex) { _log($"DB viewer match lookup failed: {ex.Message}", "WARN"); return null; }
+        }
+
+        public async Task SaveViewerMatchAsync(string folderPath, string identityKey, string lookupKey,
+            string mediaType, int providerId, string? title, int? year, string? formatHint)
+        {
+            if (string.IsNullOrWhiteSpace(folderPath)) return;
+            try
+            {
+                using var connection = OpenConnection();
+                var command = connection.CreateCommand();
+                command.CommandText = @"
+                    INSERT INTO ViewerMetadataMatches
+                        (FolderPath, IdentityKey, LookupKey, MediaType, ProviderId, Title, Year, FormatHint, UpdatedAt)
+                    VALUES (@folder, @identity, @key, @type, @id, @title, @year, @hint, @updated)
+                    ON CONFLICT(FolderPath) DO UPDATE SET
+                        IdentityKey = excluded.IdentityKey, LookupKey = excluded.LookupKey,
+                        MediaType = excluded.MediaType, ProviderId = excluded.ProviderId,
+                        Title = excluded.Title, Year = excluded.Year,
+                        FormatHint = excluded.FormatHint, UpdatedAt = excluded.UpdatedAt;";
+                command.Parameters.AddWithValue("@folder", folderPath);
+                command.Parameters.AddWithValue("@identity", identityKey ?? string.Empty);
+                command.Parameters.AddWithValue("@key", TitleNormalizer.Normalize(lookupKey));
+                command.Parameters.AddWithValue("@type", (mediaType ?? string.Empty).Trim().ToLowerInvariant());
+                command.Parameters.AddWithValue("@id", providerId);
+                command.Parameters.AddWithValue("@title", title ?? (object)DBNull.Value);
+                command.Parameters.AddWithValue("@year", year ?? (object)DBNull.Value);
+                command.Parameters.AddWithValue("@hint", string.IsNullOrWhiteSpace(formatHint) ? (object)DBNull.Value : formatHint);
+                command.Parameters.AddWithValue("@updated", DateTime.UtcNow.ToString("o"));
+                await command.ExecuteNonQueryAsync();
+            }
+            catch (Exception ex) { _log($"DB viewer match save failed: {ex.Message}", "WARN"); }
+        }
+
         // ---------------- DetailCache ----------------
         public async Task<TmdbDetail?> GetDetailCacheAsync(int tmdbId, string mediaType, bool allowStaleSchema = false)
         {
@@ -393,8 +565,8 @@ namespace ShowStasher.Viewer.Services
                     cmd.Transaction = tx;
                     cmd.CommandText = @"
                         INSERT OR REPLACE INTO LibraryIndex
-                        (FolderPath, RootPath, LookupKey, Type, Title, Year, ScannedAt, Resolution)
-                        VALUES (@folder, @root, @key, @type, @title, @year, @now, @res)";
+                        (FolderPath, RootPath, LookupKey, Type, Title, Year, ScannedAt, Resolution, FormatHint)
+                        VALUES (@folder, @root, @key, @type, @title, @year, @now, @res, @format)";
                     cmd.Parameters.AddWithValue("@folder", t.FolderPath);
                     cmd.Parameters.AddWithValue("@root", t.RootPath);
                     cmd.Parameters.AddWithValue("@key", t.LookupKey);
@@ -402,6 +574,7 @@ namespace ShowStasher.Viewer.Services
                     cmd.Parameters.AddWithValue("@title", t.ParsedTitleOrFolder());
                     cmd.Parameters.AddWithValue("@year", t.ParsedYear ?? t.Year ?? (object)DBNull.Value);
                     cmd.Parameters.AddWithValue("@res", string.IsNullOrWhiteSpace(t.ResolutionLabel) ? (object)DBNull.Value : t.ResolutionLabel);
+                    cmd.Parameters.AddWithValue("@format", string.IsNullOrWhiteSpace(t.FormatHint) ? (object)DBNull.Value : t.FormatHint);
                     cmd.Parameters.AddWithValue("@now", now);
                     cmd.ExecuteNonQuery();
                 }
@@ -417,23 +590,27 @@ namespace ShowStasher.Viewer.Services
             {
                 using var connection = OpenConnection();
                 var command = connection.CreateCommand();
-                command.CommandText = "SELECT FolderPath, RootPath, LookupKey, Type, Title, Year, Resolution FROM LibraryIndex ORDER BY Title";
+                command.CommandText = "SELECT FolderPath, RootPath, LookupKey, Type, Title, Year, Resolution, FormatHint FROM LibraryIndex ORDER BY Title";
                 using var reader = await command.ExecuteReaderAsync();
                 while (await reader.ReadAsync())
                 {
                     string folder = reader.GetString(0);
                     if (!Directory.Exists(folder)) continue;
+                    string storedTitle = reader.IsDBNull(4) ? Path.GetFileName(folder) : reader.GetString(4);
+                    string folderName = Path.GetFileName(folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                    string formatHint = reader.IsDBNull(7) ? string.Empty : reader.GetString(7);
                     var title = new LibraryTitle
                     {
                         FolderPath = folder,
                         RootPath = reader.IsDBNull(1) ? string.Empty : reader.GetString(1),
                         LookupKey = reader.IsDBNull(2) ? string.Empty : reader.GetString(2),
                         Type = reader.IsDBNull(3) ? "Movie" : reader.GetString(3),
-                        FolderTitle = reader.IsDBNull(4) ? Path.GetFileName(folder) : reader.GetString(4),
-                        Title = reader.IsDBNull(4) ? Path.GetFileName(folder) : reader.GetString(4),
-                        ParsedTitle = reader.IsDBNull(4) ? Path.GetFileName(folder) : reader.GetString(4),
+                        FolderTitle = string.IsNullOrWhiteSpace(folderName) ? storedTitle : folderName,
+                        Title = storedTitle,
+                        ParsedTitle = storedTitle,
                         Year = reader.IsDBNull(5) ? null : reader.GetInt32(5),
                         ResolutionLabel = reader.FieldCount > 6 && !reader.IsDBNull(6) ? reader.GetString(6) : string.Empty,
+                        FormatHint = formatHint,
                     };
                     title.ParsedYear = title.Year;
                     results.Add(title);

@@ -127,5 +127,114 @@ namespace ShowStasher.Viewer.Tests
             var owned = RecommendationService.FilterOwned(candidates, Library());
             Assert.Empty(owned);
         }
+
+        // --- Same-name twins (different year, animated vs live-action) ---
+
+        private static LibraryTitle Twin(string folder, int? year, string formatHint, params string[] genres) => new()
+        {
+            FolderPath = folder,
+            RootPath = @"E:\TV Series",
+            Type = "Series",
+            Title = "Avatar: The Last Airbender",
+            ParsedTitle = "Avatar: The Last Airbender",
+            FolderTitle = "Avatar: The Last Airbender",
+            LookupKey = "avatar the last airbender",
+            Year = year,
+            ParsedYear = year,
+            FormatHint = formatHint,
+            Genres = new List<string>(genres),
+        };
+
+        private static TmdbCandidate AvatarCandidate(int id, string? genreIds) => new()
+        {
+            Id = id,
+            MediaType = "tv",
+            Title = "Avatar: The Last Airbender",
+            Year = 2005,
+            GenreIds = genreIds == null
+                ? new List<int>()
+                : new List<int>(System.Array.ConvertAll(genreIds.Split(','), int.Parse)),
+        };
+
+        [Fact]
+        public void FilterOwned_SameNameDifferentYears_ResolvesByYear()
+        {
+            var library = new List<LibraryTitle>
+            {
+                Series(@"E:\TV Series\D\Doctor Who (1963)", "Doctor Who", 1963, null),
+                Series(@"E:\TV Series\D\Doctor Who (2005)", "Doctor Who", 2005, null),
+            };
+            var candidates = new[]
+            {
+                new TmdbCandidate { Id = 57243, MediaType = "tv", Title = "Doctor Who", Year = 2005 },
+            };
+
+            var owned = RecommendationService.FilterOwned(candidates, library);
+
+            Assert.Single(owned);
+            Assert.Equal(@"E:\TV Series\D\Doctor Who (2005)", owned[0].FolderPath);
+        }
+
+        [Fact]
+        public void FilterOwned_SameNameSameYear_UsesAnimatedGenreToPickFolder()
+        {
+            var library = new List<LibraryTitle>
+            {
+                Twin(@"E:\TV Series\A\Avatar (Animated)", 2005, "animated"),
+                Twin(@"E:\TV Series\A\Avatar (Live-Action)", 2005, "live-action"),
+            };
+
+            var animated = RecommendationService.FilterOwned(new[] { AvatarCandidate(1, "16,10759") }, library);
+            var liveAction = RecommendationService.FilterOwned(new[] { AvatarCandidate(2, "18,10759") }, library);
+
+            Assert.Single(animated);
+            Assert.Equal(@"E:\TV Series\A\Avatar (Animated)", animated[0].FolderPath);
+            Assert.Single(liveAction);
+            Assert.Equal(@"E:\TV Series\A\Avatar (Live-Action)", liveAction[0].FolderPath);
+        }
+
+        [Fact]
+        public void FilterOwned_SameNameSameYear_FallsBackToMatchedGenresWhenFolderHintMissing()
+        {
+            var library = new List<LibraryTitle>
+            {
+                Twin(@"E:\TV Series\A\Avatar (Animated)", 2005, "", "Animation", "Action"),
+                Twin(@"E:\TV Series\A\Avatar (Live-Action)", 2005, "", "Drama"),
+            };
+
+            var owned = RecommendationService.FilterOwned(new[] { AvatarCandidate(1, "16,10759") }, library);
+
+            Assert.Single(owned);
+            Assert.Equal(@"E:\TV Series\A\Avatar (Animated)", owned[0].FolderPath);
+        }
+
+        [Fact]
+        public void FilterOwned_SameNameSameYear_AmbiguousFormatIsDroppedNotGuessed()
+        {
+            var library = new List<LibraryTitle>
+            {
+                Twin(@"E:\TV Series\A\Avatar (Animated)", 2005, "animated"),
+                Twin(@"E:\TV Series\A\Avatar (Live-Action)", 2005, "live-action"),
+            };
+
+            // Candidate has no genre_ids: cannot tell which twin it is.
+            var owned = RecommendationService.FilterOwned(new[] { AvatarCandidate(1, null) }, library);
+
+            Assert.Empty(owned);
+        }
+
+        [Fact]
+        public void FilterOwned_SameNameSameYear_TwoTwinsWithSameFormatAreDropped()
+        {
+            var library = new List<LibraryTitle>
+            {
+                Twin(@"E:\TV Series\A\Avatar Copy 1", 2005, "animated"),
+                Twin(@"E:\TV Series\A\Avatar Copy 2", 2005, "animated"),
+            };
+
+            var owned = RecommendationService.FilterOwned(new[] { AvatarCandidate(1, "16") }, library);
+
+            Assert.Empty(owned);
+        }
     }
 }
