@@ -120,7 +120,10 @@ ShowStasher.Viewer/
   Behaviors/
     AutoScrollBehavior.cs       NEW: attached behavior for PosterRail ListBoxes; slow
                                 Netflix-style drift, ping-pong at edges, pauses on
-                                hover/focus/manual input, drives the rail ScrollViewer
+                                hover/focus/manual input, drives the rail ScrollViewer.
+                                Only the topmost visible enabled rail per window/page
+                                drifts (re-checked every tick, so dynamic rows and
+                                What's Hot tabs pick the right first rail)
   Themes/NetflixDark.xaml       ShowStasher dark palette (see §6) + card/rail templates,
                                 TitleBarButton chrome styles, thin-scroll styles;
                                 PosterRail sets CanContentScroll=False (pixel scrolling)
@@ -369,7 +372,11 @@ files are deleted and re-fetched once when online.
   Poster/hero images are loaded from the disk cache on warm starts.
 - **Auto-scrolling rails**: `Behaviors/AutoScrollBehavior.cs` attached via
   `beh:AutoScrollBehavior.Enabled="True"` on every Home `PosterRail`, the Detail
-  "More like this" rail, and the What's Hot owned/section rails. A 16ms `DispatcherTimer` drifts the rail's internal
+  "More like this" rail, and the What's Hot owned/section rails. **Only the first
+  (topmost) visible rail on each page auto-scrolls** — the other enabled rails on
+  the window stay still, checked dynamically every tick so a newly visible row
+  (Continue watching, a What's Hot tab) takes over only when it is actually above
+  the rest. A 16ms `DispatcherTimer` drifts that rail's internal
   `ScrollViewer` ~34 px/s while it overflows, pauses when the pointer/focus is over the
   rail (`IsMouseOver`/`IsKeyboardFocusWithin`), after manual click/wheel/key input, at
   both edges (ping-pong: glides back instead of jumping), and when hidden/unloaded.
@@ -459,7 +466,8 @@ files are deleted and re-fetched once when online.
   snapshot without refetching; ownership badges recompute on library changes/rescan
   via `NotifyLibraryChanged`. Owned cards use `OpenCard` → `OpenTitle`, not-owned use
   `OpenCandidate` (preview Detail); `WhatsHotViewModel` loads candidate posters and
-  hero backdrop through `PosterCacheService`. Rails auto-scroll; wheel over a rail is
+  hero backdrop through `PosterCacheService`. Only the first visible rail auto-scrolls
+  (the owned rail when shown, else the first section); wheel over a rail is
   redirected to the page scroller like Home/Detail; `GoBack` restores scroll offset.
   Refresh (force) refetches TMDb and updates the 6h `ApiCache` snapshot; offline falls
   back to stale cache/empty state.
@@ -562,7 +570,8 @@ files are deleted and re-fetched once when online.
 - [x] DB renamed `Database.db` → `ShowStasher.db` in both apps with one-time copy
       migration and WAL→DELETE fallback.
 - [x] Netflix-style auto-scrolling poster rails on Home (all rails incl. genre rails)
-      and Detail "More like this", with hover/interaction pause and edge ping-pong.
+      and Detail "More like this", with hover/interaction pause and edge ping-pong;
+      limited to the first visible rail per page (other rails stay still).
 - [x] Loading overlay now shows `StatusText`, a `ProgressValue` bar and real library
       paths; loading dismisses only after scan + enrichment + image prefetch + Home/
       WatchLater/What's Hot/Browse posters are ready.

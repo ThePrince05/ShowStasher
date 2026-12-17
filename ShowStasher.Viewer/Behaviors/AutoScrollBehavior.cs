@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -13,12 +14,14 @@ namespace ShowStasher.Viewer.Behaviors
     /// Netflix-style drifting for horizontal poster rails. Attach to a ListBox
     /// with <c>beh:AutoScrollBehavior.Enabled="True"</c>.
     ///
-    /// The rail slowly scrolls to the right; on reaching the end it pauses,
-    /// glides back (ping-pong - no jarring jump back to the start) and repeats.
-    /// It only moves while the rail actually overflows, pauses while the pointer
-    /// or keyboard focus is over it, and briefly yields after manual wheel/key
-    /// interaction. Mouse-wheel over rails is still redirected to the page
-    /// scroller by HomeView/DetailView, so vertical reading is unaffected.
+    /// Only the first visible rail on a page drifts (the other enabled rails on
+    /// the same window stay still), so a page with many rails isn't constantly in
+    /// motion. The first rail slowly scrolls to the right; on reaching the end it
+    /// pauses, glides back (ping-pong - no jarring jump back to the start) and
+    /// repeats. It only moves while the rail actually overflows, pauses while the
+    /// pointer or keyboard focus is over it, and briefly yields after manual
+    /// wheel/key interaction. Mouse-wheel over rails is still redirected to the
+    /// page scroller by HomeView/DetailView, so vertical reading is unaffected.
     ///
     /// PosterRail uses pixel scrolling (CanContentScroll=False) so the fractional
     /// offsets used here are smooth regardless of card width; rails are capped
@@ -34,6 +37,8 @@ namespace ShowStasher.Viewer.Behaviors
 
         private static readonly DependencyProperty ControllerProperty = DependencyProperty.RegisterAttached(
             "Controller", typeof(RailAutoScroller), typeof(AutoScrollBehavior), new PropertyMetadata(null));
+
+        private static readonly List<RailAutoScroller> ActiveRails = new();
 
         private static void OnEnabledChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
         {
@@ -78,6 +83,7 @@ namespace ShowStasher.Viewer.Behaviors
                     Interval = TimeSpan.FromMilliseconds(16),
                 };
                 _timer.Tick += OnTick;
+                lock (ActiveRails) ActiveRails.Add(this);
             }
 
             public void Attach()
@@ -133,6 +139,7 @@ namespace ShowStasher.Viewer.Behaviors
                 _lastTickUtc = now;
 
                 if (_disposed || !_listBox.IsLoaded || !_listBox.IsVisible) return;
+                if (!IsFirstVisibleRail()) return;
                 if (_listBox.IsMouseOver || _listBox.IsKeyboardFocusWithin || now < _pauseUntilUtc) return;
 
                 _scroller ??= FindScrollViewer(_listBox);
@@ -159,6 +166,48 @@ namespace ShowStasher.Viewer.Behaviors
                 _scroller.ScrollToHorizontalOffset(next);
             }
 
+            /// <summary>
+            /// True only for the topmost visible enabled rail in this window (page).
+            /// Visibility is dynamic (rows appear as history loads, tabs switch
+            /// sections), so this is re-evaluated every tick rather than latched.
+            /// </summary>
+            private bool IsFirstVisibleRail()
+            {
+                var window = Window.GetWindow(_listBox);
+                if (window == null) return true;
+                double myTop;
+                try
+                {
+                    myTop = _listBox.TranslatePoint(new System.Windows.Point(0, 0), window).Y;
+                }
+                catch
+                {
+                    return true;
+                }
+                if (double.IsNaN(myTop)) return true;
+
+                RailAutoScroller[] snapshot;
+                lock (ActiveRails) snapshot = ActiveRails.ToArray();
+
+                foreach (var other in snapshot)
+                {
+                    if (ReferenceEquals(other, this) || other._disposed) continue;
+                    var rail = other._listBox;
+                    if (!rail.IsLoaded || !rail.IsVisible) continue;
+                    if (!ReferenceEquals(Window.GetWindow(rail), window)) continue;
+                    try
+                    {
+                        double top = rail.TranslatePoint(new System.Windows.Point(0, 0), window).Y;
+                        if (!double.IsNaN(top) && top < myTop - 0.5) return false;
+                    }
+                    catch
+                    {
+                        // A rail being re-templated cannot block this one.
+                    }
+                }
+                return true;
+            }
+
             private static ScrollViewer? FindScrollViewer(DependencyObject root)
             {
                 int count = VisualTreeHelper.GetChildrenCount(root);
@@ -176,6 +225,7 @@ namespace ShowStasher.Viewer.Behaviors
             {
                 if (_disposed) return;
                 _disposed = true;
+                lock (ActiveRails) ActiveRails.Remove(this);
                 _timer.Stop();
                 _timer.Tick -= OnTick;
                 if (_attached)
