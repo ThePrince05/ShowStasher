@@ -35,8 +35,10 @@ namespace ShowStasher.Viewer.MVVM.Views
             StateChanged += OnStateChanged;
             RestorePlacement();
             SizeChanged += OnSizeChanged;
+            TaskbarItemInfo = new System.Windows.Shell.TaskbarItemInfo();
             if (ViewModel is MainViewModel vm)
                 vm.PropertyChanged += OnViewModelPropertyChanged;
+            UpdateTaskbarProgress();
         }
 
         private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -46,12 +48,48 @@ namespace ShowStasher.Viewer.MVVM.Views
             {
                 DismissLoadingOverlay();
             }
+            if (e.PropertyName is nameof(MainViewModel.IsLoading)
+                or nameof(MainViewModel.ProgressValue)
+                or nameof(MainViewModel.IsBusy))
+            {
+                UpdateTaskbarProgress();
+            }
+        }
+
+        // Taskbar progress mirrors startup: indeterminate while preparing,
+        // a percentage during enrichment, and cleared once Home is ready.
+        // Updates while minimized too, so the user can watch progress from the
+        // taskbar without keeping the loading screen in front.
+        private void UpdateTaskbarProgress()
+        {
+            var bar = TaskbarItemInfo;
+            var vm = ViewModel;
+            if (bar == null || vm == null) return;
+            if (!vm.IsLoading)
+            {
+                bar.ProgressState = System.Windows.Shell.TaskbarItemProgressState.None;
+                return;
+            }
+            double pct = Math.Clamp(vm.ProgressValue, 0, 100);
+            bar.ProgressValue = pct / 100.0;
+            bar.ProgressState = pct > 0
+                ? System.Windows.Shell.TaskbarItemProgressState.Normal
+                : System.Windows.Shell.TaskbarItemProgressState.Indeterminate;
         }
 
         private void DismissLoadingOverlay()
         {
             if (_loadingDismissed) return;
             _loadingDismissed = true;
+            // Fade animations do not tick while minimized; collapse immediately
+            // so restoring the window later does not show a stale loading screen.
+            if (!IsVisible || WindowState == WindowState.Minimized)
+            {
+                LoadingOverlay.BeginAnimation(OpacityProperty, null);
+                LoadingOverlay.Opacity = 0;
+                LoadingOverlay.Visibility = Visibility.Collapsed;
+                return;
+            }
             var animation = new System.Windows.Media.Animation.DoubleAnimation(
                 1.0, 0.0, new Duration(TimeSpan.FromMilliseconds(450)));
             animation.Completed += (_, _) => LoadingOverlay.Visibility = Visibility.Collapsed;

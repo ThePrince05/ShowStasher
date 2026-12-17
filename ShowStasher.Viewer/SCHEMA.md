@@ -356,9 +356,15 @@ files are deleted and re-fetched once when online.
   reachable, since content (posters/episodes) grows asynchronously after load.
   `NavEntry` carries the `CastMember` identity so Back from an owned title opened on
   the Person page restores that same person's page and scroll position.
-- **Loading screen**: full-window overlay (viewer logo, wordmark, MahApps
-  `ProgressRing`, live `StatusText`, `ProgressValue` bar, paths subtitle) shown while
-  `MainViewModel.IsLoading`. `InitializeAsync` prepares EVERYTHING before dismissing it:
+- **Loading screen**: overlay below the title bar (viewer logo, wordmark, MahApps
+  `ProgressRing`, live `StatusText`, `ProgressValue` bar, paths subtitle, and a
+  "Minimize to background" button) shown while `MainViewModel.IsLoading`. The header
+  stays uncovered so the window can be minimised (or closed/maximised) while it loads;
+  startup continues in the background, `TaskbarItemInfo` mirrors progress
+  (indeterminate while preparing, percentage during enrichment, cleared when ready),
+  and the overlay is collapsed immediately (no fade) if loading finishes while the
+  window is minimised, so restoring shows the ready Home. `InitializeAsync` prepares
+  EVERYTHING before dismissing it:
   (1) network probe in parallel with last-index paint, (2) fresh scan + cached metadata,
   (3) full online enrichment/match (skipped fast when offline/no API key; circuit
   breakers abort early if the network dies), (4) `PosterCacheService.PrefetchImagesAsync`
@@ -574,7 +580,9 @@ files are deleted and re-fetched once when online.
       limited to the first visible rail per page (other rails stay still).
 - [x] Loading overlay now shows `StatusText`, a `ProgressValue` bar and real library
       paths; loading dismisses only after scan + enrichment + image prefetch + Home/
-      WatchLater/What's Hot/Browse posters are ready.
+      WatchLater/What's Hot/Browse posters are ready. The overlay leaves the title bar
+      usable (plus a "Minimize to background" button), keeps loading while minimised,
+      and mirrors progress in the taskbar.
 - [x] Tests expanded: `LibraryIdentityTests`, `TmdbClientTests` (scoring, year/format/
       sibling exclusion, season tie-break, circuit breaker/offline), `PosterCacheServiceTests`
       (offline serving, prefetch, idempotence, identity paths, circuit breaker, legacy
