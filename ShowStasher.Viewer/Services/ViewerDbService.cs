@@ -49,6 +49,14 @@ namespace ShowStasher.Viewer.Services
         public string? FormatHint { get; set; }
     }
 
+    /// <summary>One cached API payload (person credits, watch providers, What's Hot snapshot).</summary>
+    public sealed class ApiCacheEntry
+    {
+        public string Key { get; set; } = string.Empty;
+        public string Json { get; set; } = string.Empty;
+        public DateTime FetchedAt { get; set; }
+    }
+
     /// <summary>
     /// Opens the SAME %APPDATA%\ShowStasher\ShowStasher.db as the organiser app.
     /// Reuses MediaMetadataCache / Settings / MetadataMatches reads, and adds
@@ -187,6 +195,8 @@ namespace ShowStasher.Viewer.Services
                 FilePath TEXT PRIMARY KEY, FolderPath TEXT, TmdbId INTEGER, MediaType TEXT,
                 Title TEXT, Type TEXT, Season INTEGER, Episode INTEGER,
                 FinishedAt TEXT NOT NULL, DurationSeconds INTEGER, WatchedSeconds INTEGER);
+            CREATE TABLE IF NOT EXISTS ApiCache (
+                Key TEXT PRIMARY KEY, Json TEXT NOT NULL, FetchedAt TEXT NOT NULL);
             ";
             cmd.ExecuteNonQuery();
 
@@ -493,6 +503,55 @@ namespace ShowStasher.Viewer.Services
                 await command.ExecuteNonQueryAsync();
             }
             catch (Exception ex) { _log($"DB viewer match save failed: {ex.Message}", "WARN"); }
+        }
+
+        // ---------------- ApiCache (person credits / watch providers / What's Hot) ----------------
+        public async Task<ApiCacheEntry?> GetApiCacheAsync(string key)
+        {
+            if (string.IsNullOrWhiteSpace(key)) return null;
+            try
+            {
+                using var connection = OpenConnection();
+                var command = connection.CreateCommand();
+                command.CommandText = "SELECT Key, Json, FetchedAt FROM ApiCache WHERE Key = @key";
+                command.Parameters.AddWithValue("@key", key);
+                using var reader = await command.ExecuteReaderAsync();
+                if (!await reader.ReadAsync()) return null;
+                DateTime fetched = DateTime.MinValue;
+                string raw = reader.IsDBNull(2) ? string.Empty : reader.GetString(2);
+                if (DateTime.TryParse(raw, System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.RoundtripKind, out var parsed))
+                    fetched = parsed.ToUniversalTime();
+                return new ApiCacheEntry
+                {
+                    Key = reader.GetString(0),
+                    Json = reader.GetString(1),
+                    FetchedAt = fetched,
+                };
+            }
+            catch (Exception ex)
+            {
+                _log($"DB api cache read failed for '{key}': {ex.Message}", "WARN");
+                return null;
+            }
+        }
+
+        public async Task SaveApiCacheAsync(string key, string json)
+        {
+            if (string.IsNullOrWhiteSpace(key) || json == null) return;
+            try
+            {
+                using var connection = OpenConnection();
+                var command = connection.CreateCommand();
+                command.CommandText = @"
+                    INSERT INTO ApiCache (Key, Json, FetchedAt) VALUES (@key, @json, @now)
+                    ON CONFLICT(Key) DO UPDATE SET Json = excluded.Json, FetchedAt = excluded.FetchedAt;";
+                command.Parameters.AddWithValue("@key", key);
+                command.Parameters.AddWithValue("@json", json);
+                command.Parameters.AddWithValue("@now", DateTime.UtcNow.ToString("o"));
+                await command.ExecuteNonQueryAsync();
+            }
+            catch (Exception ex) { _log($"DB api cache save failed for '{key}': {ex.Message}", "WARN"); }
         }
 
         // ---------------- DetailCache ----------------

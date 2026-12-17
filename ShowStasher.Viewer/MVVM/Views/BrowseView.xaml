@@ -15,15 +15,29 @@
                     <ComboBox Width="104" ItemsSource="{Binding TypeFilters}" SelectedItem="{Binding TypeFilter}" Margin="0,0,0,4" />
                     <TextBlock Text="Genre" Style="{StaticResource FieldLabel}" VerticalAlignment="Center" Margin="14,0,6,4" />
                     <ComboBox Width="156" ItemsSource="{Binding GenresAvailable}" SelectedItem="{Binding GenreFilter}" Margin="0,0,0,4" />
+                    <TextBlock Text="PG" Style="{StaticResource FieldLabel}" VerticalAlignment="Center" Margin="14,0,6,4" />
+                    <ComboBox Width="146" ItemsSource="{Binding PgFilters}" SelectedItem="{Binding PgFilter}" Margin="0,0,0,4"
+                              ToolTip="Parental rating (South African: A, PG, 7, 13, 16, 18)" />
+                    <TextBlock Text="Cast" Style="{StaticResource FieldLabel}" VerticalAlignment="Center" Margin="14,0,6,4" />
+                    <TextBox Width="132" Text="{Binding CastFilter, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,4"
+                             VerticalContentAlignment="Center" ToolTip="Filter titles featuring a cast member (e.g. Keanu Reeves)" />
                     <TextBlock Text="Rating" Style="{StaticResource FieldLabel}" VerticalAlignment="Center" Margin="14,0,6,4" />
                     <ComboBox Width="104" ItemsSource="{Binding RatingFilters}" SelectedItem="{Binding RatingFilter}" Margin="0,0,0,4" />
+                    <TextBlock Text="Length" Style="{StaticResource FieldLabel}" VerticalAlignment="Center" Margin="14,0,6,4" />
+                    <ComboBox Width="118" ItemsSource="{Binding RuntimeFilters}" SelectedItem="{Binding RuntimeFilter}" Margin="0,0,0,4"
+                              ToolTip="Movie runtime, or per-episode length for series" />
                     <TextBlock Text="Decade" Style="{StaticResource FieldLabel}" VerticalAlignment="Center" Margin="14,0,6,4" />
                     <ComboBox Width="108" ItemsSource="{Binding YearFilters}" SelectedItem="{Binding YearFilter}" Margin="0,0,0,4" />
                     <TextBlock Text="Language" Style="{StaticResource FieldLabel}" VerticalAlignment="Center" Margin="14,0,6,4" />
                     <ComboBox Width="132" ItemsSource="{Binding LanguagesAvailable}" SelectedItem="{Binding LanguageFilter}" Margin="0,0,0,4" />
                     <TextBlock Text="Sort" Style="{StaticResource FieldLabel}" VerticalAlignment="Center" Margin="14,0,6,4" />
                     <ComboBox Width="104" ItemsSource="{Binding SortModes}" SelectedItem="{Binding SortMode}" Margin="0,0,0,4" />
+                    <TextBlock Text="Search in" Style="{StaticResource FieldLabel}" VerticalAlignment="Center" Margin="14,0,6,4" />
+                    <ComboBox Width="112" ItemsSource="{Binding SearchFields}" SelectedItem="{Binding SearchField}" Margin="0,0,0,4"
+                              ToolTip="Which field the header search box searches" />
                     <CheckBox Content="Anime only" Foreground="{StaticResource NdText}" IsChecked="{Binding AnimeOnly}"
+                              VerticalAlignment="Center" Margin="14,0,0,4" />
+                    <CheckBox Content="4K only" Foreground="{StaticResource NdText}" IsChecked="{Binding FourKOnly}"
                               VerticalAlignment="Center" Margin="14,0,0,4" />
                     <CheckBox Content="Hide watched" Foreground="{StaticResource NdText}" IsChecked="{Binding HideWatched}"
                               VerticalAlignment="Center" Margin="14,0,0,4" />

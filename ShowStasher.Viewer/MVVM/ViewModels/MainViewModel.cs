@@ -35,7 +35,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         private readonly Stack<NavEntry> _backStack = new();
         private bool _isNavigatingBack;
 
-        private sealed record NavEntry(object View, string SelectedNav, LibraryTitle? DetailTitle, double ScrollOffset);
+        private sealed record NavEntry(object View, string SelectedNav, LibraryTitle? DetailTitle, CastMember? Person, double ScrollOffset);
 
         public bool CanGoBack => _backStack.Count > 0;
 
@@ -69,6 +69,8 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         public BrowseViewModel Browse { get; private set; } = null!;
         public DetailViewModel Detail { get; private set; } = null!;
         public WatchLaterViewModel WatchLater { get; private set; } = null!;
+        public WhatsHotViewModel WhatsHot { get; private set; } = null!;
+        public PersonViewModel Person { get; private set; } = null!;
 
         public IReadOnlyList<LibraryTitle> Library => _library;
         public ViewerDbService Db => _db!;
@@ -81,6 +83,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         public bool IsMoviesActive => SelectedNav == "Movies";
         public bool IsTvActive => SelectedNav == "TV";
         public bool IsWatchLaterActive => SelectedNav == "WatchLater";
+        public bool IsWhatsHotActive => SelectedNav == "WhatsHot";
 
         public MainViewModel()
         {
@@ -88,6 +91,8 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
             Browse = new BrowseViewModel(this);
             Detail = new DetailViewModel(this);
             WatchLater = new WatchLaterViewModel(this);
+            WhatsHot = new WhatsHotViewModel(this);
+            Person = new PersonViewModel(this);
             CurrentView = Home;
             _ = InitializeAsync();
         }
@@ -98,6 +103,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
             OnPropertyChanged(nameof(IsMoviesActive));
             OnPropertyChanged(nameof(IsTvActive));
             OnPropertyChanged(nameof(IsWatchLaterActive));
+            OnPropertyChanged(nameof(IsWhatsHotActive));
         }
 
         partial void OnSearchTextChanged(string value)
@@ -185,10 +191,10 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                 //    artwork with no internet later.
                 await PrefetchLibraryImagesAsync();
 
-                // 5) Build Home (hero + rails) and wait for its images to decode
-                //    plus secondary pages so navigation needs no further wait.
-                await Home.RefreshAsync();
-                await WatchLater.RefreshAsync();
+                // 5) Build Home (hero + rails), Watch Later and What's Hot in
+                //    parallel and wait for their images to decode plus Browse
+                //    posters so navigation needs no further wait.
+                await Task.WhenAll(Home.RefreshAsync(), WatchLater.RefreshAsync(), WhatsHot.RefreshAsync());
                 await LoadPostersAsync(Browse.Items.ToList());
 
                 // 6) Everything is ready: dismiss the loading overlay.
@@ -323,6 +329,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
             {
                 Browse.ApplyFilters();
                 Home.NotifyLibraryChanged();
+                WhatsHot.NotifyLibraryChanged();
             });
         }
 
@@ -458,6 +465,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                 else await dispatcher.InvokeAsync(Apply);
             }
             Browse.RefreshGenres();
+            WhatsHot.NotifyLibraryChanged();
         }
 
         /// <summary>Match + fetch details for every title without a TMDb id (or missing schema-v2 metadata).</summary>
@@ -524,6 +532,7 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
             {
                 await Application.Current.Dispatcher.InvokeAsync(() => { IsBusy = false; ProgressValue = 0; });
                 Browse.RefreshGenres();
+                WhatsHot.NotifyLibraryChanged();
                 // Titles enriched since their cards were first shown may still be
                 // sitting on a placeholder; re-request posters for what's visible.
                 RequestPosters(Browse.Items.ToList());
@@ -971,6 +980,16 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
             _ = OpenDetailSafeAsync(() => Detail.LoadCandidateAsync(candidate));
         }
 
+        /// <summary>Opens the cast/person page: owned titles featuring that person.</summary>
+        public void OpenPerson(CastMember? person)
+        {
+            if (person == null) return;
+            PushCurrent();
+            SelectedNav = string.Empty;
+            CurrentView = Person;
+            _ = OpenDetailSafeAsync(() => Person.LoadAsync(person));
+        }
+
         private NavEntry CaptureCurrent()
         {
             double offset = CurrentView switch
@@ -979,10 +998,13 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                 BrowseViewModel b => b.PendingScrollOffset > 0 ? b.PendingScrollOffset : b.ScrollOffset,
                 WatchLaterViewModel w => w.PendingScrollOffset > 0 ? w.PendingScrollOffset : w.ScrollOffset,
                 DetailViewModel d => d.PendingScrollOffset > 0 ? d.PendingScrollOffset : d.ScrollOffset,
+                PersonViewModel p => p.PendingScrollOffset > 0 ? p.PendingScrollOffset : p.ScrollOffset,
+                WhatsHotViewModel wh => wh.PendingScrollOffset > 0 ? wh.PendingScrollOffset : wh.ScrollOffset,
                 _ => 0,
             };
             LibraryTitle? detailTitle = CurrentView is DetailViewModel dvm ? dvm.Title : null;
-            return new NavEntry(CurrentView!, SelectedNav, detailTitle, offset);
+            CastMember? person = CurrentView is PersonViewModel pvm ? pvm.Person : null;
+            return new NavEntry(CurrentView!, SelectedNav, detailTitle, person, offset);
         }
 
         private void PushCurrent()
@@ -1032,6 +1054,13 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                         if (entry.DetailTitle != null)
                             _ = OpenDetailSafeAsync(() => detail.LoadAsync(entry.DetailTitle, restoreOffset: entry.ScrollOffset));
                         break;
+                    case PersonViewModel person:
+                        if (entry.Person != null)
+                            _ = OpenDetailSafeAsync(() => person.LoadAsync(entry.Person, restoreOffset: entry.ScrollOffset));
+                        break;
+                    case WhatsHotViewModel hot:
+                        hot.PendingScrollOffset = entry.ScrollOffset;
+                        break;
                 }
             }
             finally
@@ -1065,6 +1094,15 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
             SelectedNav = "WatchLater";
             CurrentView = WatchLater;
             await WatchLater.RefreshAsync();
+        }
+
+        [RelayCommand]
+        private async Task GoWhatsHotAsync()
+        {
+            PushCurrentIfChanged(WhatsHot);
+            SelectedNav = "WhatsHot";
+            CurrentView = WhatsHot;
+            await WhatsHot.RefreshAsync();
         }
 
         [RelayCommand]

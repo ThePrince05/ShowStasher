@@ -1,3 +1,4 @@
+using Newtonsoft.Json;
 using ShowStasher.Viewer.Helpers;
 using ShowStasher.Viewer.Models;
 using System;
@@ -20,7 +21,12 @@ namespace ShowStasher.Viewer.Services
         private readonly ViewerDbService _db;
         private readonly Action<string, string> _log;
 
-        public bool IsOffline => _tmdb.IsOffline;
+        public const string WatchRegion = "ZA";
+        private static readonly TimeSpan PersonCreditsTtl = TimeSpan.FromDays(7);
+        private static readonly TimeSpan WatchProvidersTtl = TimeSpan.FromDays(7);
+        private static readonly TimeSpan HotFeedTtl = TimeSpan.FromHours(6);
+
+        public bool IsOffline => _tmdb?.IsOffline ?? true;
 
         public RecommendationService(TmdbClient tmdb, ViewerDbService db, Action<string, string> log)
         {
@@ -280,8 +286,11 @@ namespace ShowStasher.Viewer.Services
 
         /// <summary>
         /// "More like this" on the detail page — owned titles only, layered:
-        /// 1) TMDb similar/recommendations, 2) owned titles sharing keywords with
-        /// this title, 3) owned titles sharing a cast member. Capped at 18.
+        /// 1) TMDb similar/recommendations, 2) owned titles sharing a cast member
+        /// (by TMDb person id, or normalised name for legacy rows; movies and
+        /// series both count), 3) owned titles sharing keywords. Cast comes
+        /// before keywords so cast-sharing titles are never squeezed out by
+        /// keyword neighbours. Capped at 18.
         /// </summary>
         public async Task<List<LibraryTitle>> GetMoreLikeThisAsync(LibraryTitle title, TmdbDetail detail, IReadOnlyList<LibraryTitle> library, CancellationToken ct = default)
         {
@@ -305,7 +314,27 @@ namespace ShowStasher.Viewer.Services
             bool SameType(LibraryTitle t) =>
                 string.Equals(t.TmdbMediaType, title.TmdbMediaType, StringComparison.OrdinalIgnoreCase);
 
-            // 2) Keyword neighbours (same media type, most shared keywords first).
+            // 2) Cast neighbours: owned titles sharing any cast member, across
+            // both movies and series (an actor's film and series both qualify).
+            if (detail.Cast != null && detail.Cast.Count > 0)
+            {
+                var castMatches = library
+                    .Where(t => t != null &&
+                        !string.Equals(t.FolderPath, title.FolderPath, StringComparison.OrdinalIgnoreCase))
+                    .Select(t => (Title: t, Shared: SharedCastCount(detail.Cast, t.Cast)))
+                    .Where(x => x.Shared > 0)
+                    .OrderByDescending(x => x.Shared)
+                    .ThenByDescending(x => x.Title.Rating ?? 0)
+                    .ThenBy(x => x.Title.DisplayTitle, StringComparer.OrdinalIgnoreCase)
+                    .Select(x => x.Title);
+                foreach (var match in castMatches)
+                {
+                    if (results.Count >= MaxResults) break;
+                    TryAdd(match);
+                }
+            }
+
+            // 3) Keyword neighbours (same media type, most shared keywords first).
             if (detail.Keywords != null && detail.Keywords.Count > 0)
             {
                 var keywordSet = new HashSet<string>(detail.Keywords, StringComparer.OrdinalIgnoreCase);
@@ -318,29 +347,36 @@ namespace ShowStasher.Viewer.Services
                     .Select(x => x.Title);
                 foreach (var match in keywordMatches)
                 {
-                    if (!TryAdd(match)) break;
+                    if (results.Count >= MaxResults) break;
+                    TryAdd(match);
                 }
             }
 
-            // 3) Cast neighbours (legacy cache cast strings may carry "(Character)").
-            if (detail.Cast != null && detail.Cast.Count > 0)
+            return results;
+        }
+
+        /// <summary>
+        /// Resolves a list of TMDb candidates to owned LibraryTitles in one pass
+        /// (builds the title index once), preserving candidate order and
+        /// de-duplicating by media type + id. Used by What's Hot to badge which
+        /// online hits are already in the library.
+        /// </summary>
+        public static List<(TmdbCandidate Candidate, LibraryTitle? Owned)> ResolveCandidates(
+            IEnumerable<TmdbCandidate> candidates, IReadOnlyList<LibraryTitle> library, string? excludeFolder = null)
+        {
+            var index = LibraryIndex.Build(library);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var results = new List<(TmdbCandidate, LibraryTitle?)>();
+            foreach (var candidate in candidates)
             {
-                var castNames = new HashSet<string>(
-                    detail.Cast.Select(c => NormalizePersonName(c.Name)).Where(n => n.Length > 0),
-                    StringComparer.OrdinalIgnoreCase);
-                if (castNames.Count > 0)
-                {
-                    var castMatches = library
-                        .Where(t => SameType(t) && !string.Equals(t.FolderPath, title.FolderPath, StringComparison.OrdinalIgnoreCase))
-                        .Where(t => t.Cast.Any(c => castNames.Contains(NormalizePersonName(c.Name))))
-                        .OrderByDescending(t => t.Rating ?? 0);
-                    foreach (var match in castMatches)
-                    {
-                        if (!TryAdd(match)) break;
-                    }
-                }
+                if (candidate == null || candidate.Id <= 0) continue;
+                if (!seen.Add($"{candidate.MediaType}:{candidate.Id}")) continue;
+                var hit = Resolve(candidate, index);
+                if (hit != null && !string.IsNullOrEmpty(excludeFolder) &&
+                    string.Equals(hit.FolderPath, excludeFolder, StringComparison.OrdinalIgnoreCase))
+                    hit = null;
+                results.Add((candidate, hit));
             }
-
             return results;
         }
 
@@ -350,6 +386,200 @@ namespace ShowStasher.Viewer.Services
             if (string.IsNullOrWhiteSpace(name)) return string.Empty;
             string cleaned = System.Text.RegularExpressions.Regex.Replace(name, @"\s*\([^)]*\)\s*$", "").Trim();
             return cleaned.ToLowerInvariant();
+        }
+
+        /// <summary>
+        /// Same person when TMDb ids are both known (id wins over name), else
+        /// fall back to normalised name for legacy cache rows that only stored a
+        /// cast string. Two different known ids never match by name.
+        /// </summary>
+        public static bool SamePerson(CastMember? a, CastMember? b)
+        {
+            if (a == null || b == null) return false;
+            if (a.TmdbPersonId > 0 && b.TmdbPersonId > 0)
+                return a.TmdbPersonId == b.TmdbPersonId;
+            string nameA = NormalizePersonName(a.Name);
+            string nameB = NormalizePersonName(b.Name);
+            return nameA.Length > 0 && string.Equals(nameA, nameB, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>Number of cast members shared between two lists (id- or name-matched).</summary>
+        public static int SharedCastCount(IEnumerable<CastMember> first, IEnumerable<CastMember> second)
+        {
+            var other = (second ?? Enumerable.Empty<CastMember>()).Where(c => c != null).ToList();
+            if (other.Count == 0) return 0;
+            int count = 0;
+            var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var person in first ?? Enumerable.Empty<CastMember>())
+            {
+                if (person == null) continue;
+                if (!other.Any(c => SamePerson(person, c))) continue;
+                string key = person.TmdbPersonId > 0
+                    ? $"id:{person.TmdbPersonId}"
+                    : $"name:{NormalizePersonName(person.Name)}";
+                if (seenNames.Add(key)) count++;
+            }
+            return count;
+        }
+
+        /// <summary>
+        /// Owned titles featuring a cast member (movies AND series), optionally
+        /// excluding the title the person was opened from. Matches by TMDb
+        /// person id first, falling back to normalised name for legacy rows.
+        /// </summary>
+        public static List<LibraryTitle> GetTitlesFeaturing(
+            CastMember person, IReadOnlyList<LibraryTitle> library, string? excludeFolder = null)
+        {
+            if (person == null || library == null) return new List<LibraryTitle>();
+            return library
+                .Where(t => t != null && t.Cast.Any(c => SamePerson(person, c)))
+                .Where(t => string.IsNullOrEmpty(excludeFolder) ||
+                    !string.Equals(t.FolderPath, excludeFolder, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(t => t.Year ?? t.ParsedYear ?? 0)
+                .ThenBy(t => t.DisplayTitle, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+
+        /// <summary>
+        /// Cached TMDb person combined credits (7-day TTL). Offline returns any
+        /// stale cached credits; callers also keep their local cast matches.
+        /// </summary>
+        public async Task<List<TmdbCandidate>> GetPersonCreditsCachedOrFetchAsync(int personId, CancellationToken ct = default)
+        {
+            if (personId <= 0) return new List<TmdbCandidate>();
+            string key = $"person:{personId}";
+            List<TmdbCandidate>? cached = null;
+            DateTime cachedAt = DateTime.MinValue;
+            if (_db != null)
+            {
+                var entry = await _db.GetApiCacheAsync(key);
+                if (entry != null)
+                {
+                    try { cached = JsonConvert.DeserializeObject<List<TmdbCandidate>>(entry.Json); }
+                    catch { cached = null; }
+                    cachedAt = entry.FetchedAt;
+                }
+            }
+            if (cached != null && DateTime.UtcNow - cachedAt < PersonCreditsTtl)
+                return cached;
+            if (_tmdb != null && !_tmdb.IsOffline && _tmdb.HasApiKey)
+            {
+                var fetched = await _tmdb.GetPersonCombinedCreditsAsync(personId, ct);
+                if (fetched != null && fetched.Count > 0)
+                {
+                    if (_db != null)
+                        await _db.SaveApiCacheAsync(key, JsonConvert.SerializeObject(fetched));
+                    return fetched;
+                }
+            }
+            return cached ?? new List<TmdbCandidate>();
+        }
+
+        /// <summary>
+        /// Cached TMDb watch providers for one title/region (7-day TTL).
+        /// Stale cache is returned if offline or the request fails.
+        /// </summary>
+        public async Task<WatchProviderInfo?> GetWatchProvidersCachedOrFetchAsync(
+            string mediaType, int tmdbId, string region = WatchRegion, CancellationToken ct = default)
+        {
+            if (tmdbId <= 0) return null;
+            string type = mediaType == "tv" ? "tv" : "movie";
+            string regionKey = string.IsNullOrWhiteSpace(region) ? WatchRegion : region.Trim().ToUpperInvariant();
+            string key = $"watch:{type}:{tmdbId}:{regionKey}";
+            WatchProviderInfo? cached = null;
+            DateTime cachedAt = DateTime.MinValue;
+            if (_db != null)
+            {
+                var entry = await _db.GetApiCacheAsync(key);
+                if (entry != null)
+                {
+                    try { cached = JsonConvert.DeserializeObject<WatchProviderInfo>(entry.Json); }
+                    catch { cached = null; }
+                    cachedAt = entry.FetchedAt;
+                }
+            }
+            if (cached != null && DateTime.UtcNow - cachedAt < WatchProvidersTtl)
+                return cached;
+            if (_tmdb != null && !_tmdb.IsOffline && _tmdb.HasApiKey)
+            {
+                var fetched = await _tmdb.GetWatchProvidersAsync(type, tmdbId, regionKey, ct);
+                if (fetched != null)
+                {
+                    if (_db != null)
+                        await _db.SaveApiCacheAsync(key, JsonConvert.SerializeObject(fetched));
+                    return fetched;
+                }
+            }
+            return cached;
+        }
+
+        /// <summary>
+        /// Owned titles featuring a cast member: local top-billed cast matches
+        /// (works offline and for legacy cache rows) MERGED with TMDb combined
+        /// credits intersected with the library, so owned titles where the
+        /// person was credited below the cached top-billed cast are included
+        /// too. De-duplicated by folder; includes the title the person was
+        /// opened from, newest first.
+        /// </summary>
+        public async Task<List<LibraryTitle>> GetOwnedTitlesForPersonAsync(
+            CastMember person, IReadOnlyList<LibraryTitle> library, CancellationToken ct = default)
+        {
+            if (person == null || library == null) return new List<LibraryTitle>();
+            var byFolder = new Dictionary<string, LibraryTitle>(StringComparer.OrdinalIgnoreCase);
+            foreach (var title in GetTitlesFeaturing(person, library))
+                if (!string.IsNullOrEmpty(title.FolderPath)) byFolder[title.FolderPath] = title;
+
+            if (person.TmdbPersonId > 0 && _tmdb != null)
+            {
+                var credits = await GetPersonCreditsCachedOrFetchAsync(person.TmdbPersonId, ct);
+                foreach (var title in FilterOwned(credits, library))
+                    if (!string.IsNullOrEmpty(title.FolderPath) && !byFolder.ContainsKey(title.FolderPath))
+                        byFolder[title.FolderPath] = title;
+            }
+
+            return byFolder.Values
+                .OrderByDescending(t => t.Year ?? t.ParsedYear ?? 0)
+                .ThenBy(t => t.DisplayTitle, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+
+        /// <summary>
+        /// Online What's Hot snapshot (trending + popular + anime rails), cached
+        /// in ApiCache for 6 hours. Offline or on failure returns the stale
+        /// cached snapshot when one exists, else null. This is the explicit
+        /// online-discovery exception to the owned-only recommendation rule:
+        /// the view resolves each hit against the library to badge ownership.
+        /// </summary>
+        public async Task<HotFeedSnapshot?> GetHotFeedAsync(bool force = false, CancellationToken ct = default)
+        {
+            const string key = "hot:feed:v1:za";
+            HotFeedSnapshot? cached = null;
+            DateTime cachedAt = DateTime.MinValue;
+            if (_db != null)
+            {
+                var entry = await _db.GetApiCacheAsync(key);
+                if (entry != null)
+                {
+                    try { cached = JsonConvert.DeserializeObject<HotFeedSnapshot>(entry.Json); }
+                    catch { cached = null; }
+                    cachedAt = entry.FetchedAt;
+                }
+            }
+            if (!force && cached != null && cached.Sections.Count > 0 &&
+                DateTime.UtcNow - cachedAt < HotFeedTtl)
+                return cached;
+
+            if (_tmdb != null && !_tmdb.IsOffline && _tmdb.HasApiKey)
+            {
+                var fresh = await new HotFeedService(_tmdb).FetchAsync(ct);
+                if (fresh != null && fresh.Sections.Count > 0)
+                {
+                    if (_db != null)
+                        await _db.SaveApiCacheAsync(key, JsonConvert.SerializeObject(fresh));
+                    return fresh;
+                }
+            }
+            return cached != null && cached.Sections.Count > 0 ? cached : null;
         }
 
         public async Task<TmdbDetail?> GetDetailCachedOrFetchAsync(string mediaType, int tmdbId, CancellationToken ct = default)

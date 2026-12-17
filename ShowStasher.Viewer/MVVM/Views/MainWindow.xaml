@@ -22,6 +22,12 @@
         <DataTemplate DataType="{x:Type vm:WatchLaterViewModel}">
             <views:WatchLaterView />
         </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:WhatsHotViewModel}">
+            <views:WhatsHotView />
+        </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:PersonViewModel}">
+            <views:PersonView />
+        </DataTemplate>
     </Window.Resources>
 
     <!-- Root surface mirrors the organiser: ThemeWindowBg, radius 12, ThemeBorder.
@@ -71,6 +77,10 @@
                             <Border Height="2" Background="{StaticResource NdAccent}" Visibility="{Binding IsTvActive, Converter={StaticResource BoolToVisibility}}" />
                         </StackPanel>
                         <StackPanel Margin="6,0,0,0">
+                            <Button Style="{StaticResource NavButton}" Content="What's Hot" Command="{Binding GoWhatsHotCommand}" />
+                            <Border Height="2" Background="{StaticResource NdAccent}" Visibility="{Binding IsWhatsHotActive, Converter={StaticResource BoolToVisibility}}" />
+                        </StackPanel>
+                        <StackPanel Margin="6,0,0,0">
                             <Button Style="{StaticResource NavButton}" Content="Watch Later" Command="{Binding GoWatchLaterCommand}" />
                             <Border Height="2" Background="{StaticResource NdAccent}" Visibility="{Binding IsWatchLaterActive, Converter={StaticResource BoolToVisibility}}" />
                         </StackPanel>
@@ -80,10 +90,10 @@
                     <Border Grid.Column="3" VerticalAlignment="Center" Background="{StaticResource NdInputBg}"
                             BorderBrush="{StaticResource NdInputBorder}" BorderThickness="1" CornerRadius="14"
                             Margin="0,0,10,0" Padding="10,3,6,3">
-                        <TextBox Width="250" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                        <TextBox Width="230" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
                                  Background="Transparent" Foreground="{StaticResource NdText}" FontFamily="Inter" FontSize="13"
                                  BorderThickness="0" VerticalContentAlignment="Center"
-                                 ToolTip="Search your library" />
+                                 ToolTip="Search titles, cast, genres, parental rating, keywords… (scope + filters on the results page)" />
                     </Border>
 
                     <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center">

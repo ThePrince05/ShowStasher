@@ -82,18 +82,47 @@
                         </ListBox.ItemsPanel>
                         <ListBox.ItemTemplate>
                             <DataTemplate>
-                                <StackPanel Width="104" Margin="4">
-                                    <Border Width="84" Height="84" CornerRadius="42" Background="{StaticResource NdCard}" ClipToBounds="True" HorizontalAlignment="Center">
-                                        <Image Source="{Binding ProfileImage}" Stretch="UniformToFill" />
-                                    </Border>
-                                    <TextBlock Text="{Binding Name}" Foreground="White" FontSize="12" FontWeight="SemiBold"
-                                               TextAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,6,0,0" />
-                                    <TextBlock Text="{Binding Character}" Foreground="{StaticResource NdMuted}" FontSize="11"
-                                               TextAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                </StackPanel>
+                                <Button Command="{Binding DataContext.OpenPersonCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                        CommandParameter="{Binding}" Background="Transparent" BorderThickness="0" Padding="0" Cursor="Hand"
+                                        ToolTip="Show titles in your library featuring this person">
+                                    <Button.Template>
+                                        <ControlTemplate TargetType="Button">
+                                            <Border x:Name="HoverChrome" BorderBrush="Transparent" BorderThickness="2" CornerRadius="14" Padding="2">
+                                                <ContentPresenter />
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="HoverChrome" Property="BorderBrush" Value="{StaticResource NdAccent}" />
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Button.Template>
+                                    <StackPanel Width="104" Margin="4">
+                                        <Border Width="84" Height="84" CornerRadius="42" Background="{StaticResource NdCard}" ClipToBounds="True" HorizontalAlignment="Center">
+                                            <Image Source="{Binding ProfileImage}" Stretch="UniformToFill" />
+                                        </Border>
+                                        <TextBlock Text="{Binding Name}" Foreground="White" FontSize="12" FontWeight="SemiBold"
+                                                   TextAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,6,0,0" />
+                                        <TextBlock Text="{Binding Character}" Foreground="{StaticResource NdMuted}" FontSize="11"
+                                                   TextAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                </Button>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
                     </ListBox>
+                </StackPanel>
+
+                <!-- Where to watch (TMDb watch/providers - JustWatch data) -->
+                <StackPanel Visibility="{Binding HasWhereToWatch, Converter={StaticResource BoolToVisibility}}" Margin="0,24,0,0">
+                    <TextBlock Style="{StaticResource SectionTitle}" Text="Where to watch — South Africa" Margin="0,0,0,6" />
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="{Binding WhereToWatchText}" Foreground="{StaticResource NdTertiary}" FontSize="13"
+                                   TextWrapping="Wrap" MaxWidth="760" VerticalAlignment="Center" />
+                        <Button Content="JustWatch ↗" Command="{Binding OpenWatchLinkCommand}" Style="{StaticResource GhostButton}"
+                                Margin="12,0,0,0" VerticalAlignment="Center"
+                                Visibility="{Binding HasWatchLink, Converter={StaticResource BoolToVisibility}}"
+                                ToolTip="Open the JustWatch listing in your default browser" />
+                    </StackPanel>
                 </StackPanel>
 
                 <!-- Episodes -->

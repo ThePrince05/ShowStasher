@@ -183,11 +183,19 @@ namespace ShowStasher.Viewer.Services
             return ok == null ? null : LoadBitmap(ok, decodeWidth);
         }
 
-        /// <summary>Poster for a bare TMDb candidate (trending-not-owned rail). Shares the file naming with library posters.</summary>
+        /// <summary>Local cache file for a bare TMDb candidate poster (same naming as owned titles).</summary>
+        public string LocalPathForCandidatePoster(TmdbCandidate candidate) =>
+            Path.Combine(_imagesFolder, $"poster_{candidate.MediaType}_{candidate.Id}.jpg");
+
+        /// <summary>Local cache file for a bare TMDb candidate backdrop (same naming as owned titles).</summary>
+        public string LocalPathForCandidateBackdrop(TmdbCandidate candidate) =>
+            Path.Combine(_imagesFolder, $"backdrop_{candidate.MediaType}_{candidate.Id}.jpg");
+
+        /// <summary>Poster for a bare TMDb candidate (trending-not-owned rail / What's Hot). Shares the file naming with library posters.</summary>
         public async Task<ImageSource?> GetCandidatePosterImageAsync(TmdbCandidate candidate, int decodeWidth = 320)
         {
             if (candidate == null) return PlaceholderImage;
-            string local = Path.Combine(_imagesFolder, $"poster_{candidate.MediaType}_{candidate.Id}.jpg");
+            string local = LocalPathForCandidatePoster(candidate);
             if (FileExists(local))
             {
                 var cached = LoadBitmap(local, decodeWidth);
@@ -198,6 +206,23 @@ namespace ShowStasher.Viewer.Services
             string? ok = await EnsureDownloadedAsync(candidate.PosterUrl, local);
             if (ok == null) return PlaceholderImage;
             return LoadBitmap(ok, decodeWidth) ?? PlaceholderImage;
+        }
+
+        /// <summary>Backdrop for a bare TMDb candidate (What's Hot hero). Null when unavailable.</summary>
+        public async Task<ImageSource?> GetCandidateBackdropImageAsync(TmdbCandidate candidate, int decodeWidth = 1280)
+        {
+            if (candidate == null) return null;
+            string local = LocalPathForCandidateBackdrop(candidate);
+            if (FileExists(local))
+            {
+                var cached = LoadBitmap(local, decodeWidth);
+                if (cached != null) return cached;
+                await HealCorruptFileAsync(candidate.BackdropUrl, local);
+                if (string.IsNullOrWhiteSpace(candidate.BackdropUrl)) return null;
+            }
+            else if (string.IsNullOrWhiteSpace(candidate.BackdropUrl)) return null;
+            string? ok = await EnsureDownloadedAsync(candidate.BackdropUrl, local);
+            return ok == null ? null : LoadBitmap(ok, decodeWidth);
         }
 
         public async Task<ImageSource?> GetBackdropImageAsync(LibraryTitle title, int decodeWidth = 780)

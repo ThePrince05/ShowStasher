@@ -345,6 +345,145 @@ namespace ShowStasher.Viewer.Services
             return results;
         }
 
+        // ---------------- Discover / person credits / watch providers ----------------
+        /// <summary>
+        /// TMDb /discover/{movie|tv} with arbitrary filters (sort_by,
+        /// with_genres, with_original_language, vote_count.gte, ...). Used by
+        /// What's Hot for popular and anime rails.
+        /// </summary>
+        public async Task<List<TmdbCandidate>> DiscoverAsync(
+            string mediaType, IReadOnlyDictionary<string, string>? filters = null, int pages = 1, CancellationToken ct = default)
+        {
+            var results = new List<TmdbCandidate>();
+            if (!HasApiKey || pages <= 0) return results;
+            string type = mediaType == "tv" ? "tv" : "movie";
+            for (int page = 1; page <= pages; page++)
+            {
+                if (IsCircuitOpen || !_isOnline()) break;
+                var query = new List<string>();
+                if (filters != null)
+                {
+                    foreach (var pair in filters)
+                    {
+                        if (string.IsNullOrWhiteSpace(pair.Key) || string.IsNullOrWhiteSpace(pair.Value)) continue;
+                        query.Add($"{Uri.EscapeDataString(pair.Key)}={Uri.EscapeDataString(pair.Value)}");
+                    }
+                }
+                query.Add($"page={page}");
+                try
+                {
+                    var response = await _api.GetStringAsync(
+                        Url($"/discover/{type}?{string.Join("&", query)}"), ct);
+                    response.EnsureSuccess();
+                    NoteSuccess();
+                    var obj = JObject.Parse(response.Body);
+                    if (obj["results"] is JArray arr)
+                        foreach (var r in arr)
+                            results.Add(ParseCandidate(r, type));
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex)
+                {
+                    NoteFailure();
+                    _log($"TMDb discover failed ({type}): {ex.Message}", "WARN");
+                    break;
+                }
+            }
+            return results;
+        }
+
+        /// <summary>
+        /// Full cast filmography for a person: /person/{id}/combined_credits
+        /// (cast only, movie+tv combined). The Person page intersects this with
+        /// the on-disk library so owned titles where the person was below the
+        /// top-billed cast in cached metadata are still found.
+        /// </summary>
+        public async Task<List<TmdbCandidate>> GetPersonCombinedCreditsAsync(int personId, CancellationToken ct = default)
+        {
+            var results = new List<TmdbCandidate>();
+            if (!HasApiKey || personId <= 0 || IsCircuitOpen || !_isOnline()) return results;
+            try
+            {
+                var response = await _api.GetStringAsync(Url($"/person/{personId}/combined_credits"), ct);
+                response.EnsureSuccess();
+                NoteSuccess();
+                var obj = JObject.Parse(response.Body);
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                if (obj["cast"] is JArray cast)
+                {
+                    foreach (var r in cast)
+                    {
+                        string mt = r["media_type"]?.ToString() ?? string.Empty;
+                        if (mt != "movie" && mt != "tv") continue;
+                        var candidate = ParseCandidate(r, mt);
+                        if (candidate.Id <= 0 || string.IsNullOrWhiteSpace(candidate.Title)) continue;
+                        if (seen.Add($"{mt}:{candidate.Id}")) results.Add(candidate);
+                    }
+                }
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                NoteFailure();
+                _log($"TMDb person credits failed for person/{personId}: {ex.Message}", "WARN");
+            }
+            return results;
+        }
+
+        /// <summary>
+        /// Where to watch a title in one region (TMDb /watch/providers,
+        /// region "ZA" = South Africa by default). Returns null when TMDb has
+        /// no region entry; the link/provider lists are populated otherwise.
+        /// </summary>
+        public async Task<WatchProviderInfo?> GetWatchProvidersAsync(
+            string mediaType, int tmdbId, string region = "ZA", CancellationToken ct = default)
+        {
+            if (!HasApiKey || tmdbId <= 0 || IsCircuitOpen || !_isOnline()) return null;
+            string type = mediaType == "tv" ? "tv" : "movie";
+            string regionKey = string.IsNullOrWhiteSpace(region) ? "ZA" : region.Trim().ToUpperInvariant();
+            try
+            {
+                var response = await _api.GetStringAsync(Url($"/{type}/{tmdbId}/watch/providers"), ct);
+                if (response.StatusCode == HttpStatusCode.NotFound) return null;
+                response.EnsureSuccess();
+                NoteSuccess();
+                var obj = JObject.Parse(response.Body);
+                var regionObj = obj["results"]?[regionKey] as JObject;
+                if (regionObj == null) return null;
+                var info = new WatchProviderInfo
+                {
+                    Link = regionObj["link"]?.ToString() ?? string.Empty,
+                    Flatrate = ParseProviders(regionObj["flatrate"] as JArray),
+                    Free = ParseProviders(regionObj["free"] as JArray),
+                    Ads = ParseProviders(regionObj["ads"] as JArray),
+                    Rent = ParseProviders(regionObj["rent"] as JArray),
+                    Buy = ParseProviders(regionObj["buy"] as JArray),
+                };
+                return info.HasAny || !string.IsNullOrWhiteSpace(info.Link) ? info : null;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                NoteFailure();
+                _log($"TMDb watch providers failed for {type}/{tmdbId}: {ex.Message}", "WARN");
+                return null;
+            }
+        }
+
+        private static List<WatchProvider> ParseProviders(JArray? providers)
+        {
+            if (providers == null) return new List<WatchProvider>();
+            return providers
+                .Select(p => new WatchProvider
+                {
+                    ProviderId = p["provider_id"]?.ToObject<int>() ?? 0,
+                    Name = p["provider_name"]?.ToString() ?? string.Empty,
+                    LogoPath = p["logo_path"]?.ToString(),
+                })
+                .Where(p => !string.IsNullOrWhiteSpace(p.Name))
+                .ToList();
+        }
+
         // ---------------- Season episode titles ----------------
         public async Task<Dictionary<int, string>> GetSeasonEpisodeTitlesAsync(int tvId, int season, CancellationToken ct = default)
         {
@@ -387,6 +526,7 @@ namespace ShowStasher.Viewer.Services
                 Title = (isTv ? r["name"]?.ToString() : r["title"]?.ToString()) ?? string.Empty,
                 Year = ParseYear(isTv ? r["first_air_date"]?.ToString() : r["release_date"]?.ToString()),
                 PosterPath = r["poster_path"]?.ToString(),
+                BackdropPath = r["backdrop_path"]?.ToString(),
                 Overview = r["overview"]?.ToString() ?? string.Empty,
                 VoteAverage = r["vote_average"]?.ToObject<double>() ?? 0,
                 Popularity = r["popularity"]?.ToObject<double>() ?? 0,

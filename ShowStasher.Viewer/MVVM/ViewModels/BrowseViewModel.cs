@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ShowStasher.Viewer.Models;
+using ShowStasher.Viewer.Services;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -23,7 +24,12 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         [ObservableProperty] private string _ratingFilter = "Any rating";
         [ObservableProperty] private string _yearFilter = "Any year";
         [ObservableProperty] private string _languageFilter = "All";
+        [ObservableProperty] private string _searchField = "Everything";
+        [ObservableProperty] private string _pgFilter = "Any parental rating";
+        [ObservableProperty] private string _castFilter = string.Empty;
+        [ObservableProperty] private string _runtimeFilter = "Any length";
         [ObservableProperty] private bool _animeOnly;
+        [ObservableProperty] private bool _fourKOnly;
         [ObservableProperty] private bool _hideWatched;
         [ObservableProperty] private bool _onlyMatched;
         [ObservableProperty] private string _statusLine = string.Empty;
@@ -38,6 +44,9 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         public IReadOnlyList<string> SortModes { get; } = new[] { "Title", "Year", "Rating", "Popular", "Recent" };
         public IReadOnlyList<string> RatingFilters { get; } = new[] { "Any rating", "80% +", "70% +", "60% +", "50% +" };
         public IReadOnlyList<string> YearFilters { get; } = new[] { "Any year", "2020s", "2010s", "2000s", "1990s", "1980s", "Before 1980" };
+        public IReadOnlyList<string> SearchFields { get; } = new[] { "Everything", "Title", "Cast", "Genre", "PG rating", "Keywords" };
+        public IReadOnlyList<string> PgFilters { get; } = new[] { "Any parental rating", "A", "PG", "7", "13", "16", "18", "Unrated" };
+        public IReadOnlyList<string> RuntimeFilters { get; } = new[] { "Any length", "Under 90 min", "90-119 min", "120-179 min", "180+ min" };
 
         public bool HasMore => Items.Count < _filtered.Count;
         public string Heading => TypeFilter switch
@@ -65,6 +74,11 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
             RatingFilter = "Any rating";
             YearFilter = "Any year";
             LanguageFilter = "All";
+            SearchField = "Everything";
+            PgFilter = "Any parental rating";
+            CastFilter = string.Empty;
+            RuntimeFilter = "Any length";
+            FourKOnly = false;
             AnimeOnly = false;
             HideWatched = false;
             SortMode = "Title";
@@ -98,7 +112,12 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         partial void OnRatingFilterChanged(string value) { if (!_applyingProgrammatic) ApplyFilters(); }
         partial void OnYearFilterChanged(string value) { if (!_applyingProgrammatic) ApplyFilters(); }
         partial void OnLanguageFilterChanged(string value) { if (!_applyingProgrammatic) ApplyFilters(); }
+        partial void OnSearchFieldChanged(string value) { if (!_applyingProgrammatic) ApplyFilters(); }
+        partial void OnPgFilterChanged(string value) { if (!_applyingProgrammatic) ApplyFilters(); }
+        partial void OnCastFilterChanged(string value) { if (!_applyingProgrammatic) ApplyFilters(); }
+        partial void OnRuntimeFilterChanged(string value) { if (!_applyingProgrammatic) ApplyFilters(); }
         partial void OnAnimeOnlyChanged(bool value) { if (!_applyingProgrammatic) ApplyFilters(); }
+        partial void OnFourKOnlyChanged(bool value) { if (!_applyingProgrammatic) ApplyFilters(); }
         partial void OnHideWatchedChanged(bool value) { if (!_applyingProgrammatic) ApplyFilters(); }
         partial void OnOnlyMatchedChanged(bool value) { if (!_applyingProgrammatic) ApplyFilters(); }
 
@@ -122,6 +141,115 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
             if (int.TryParse(digits, out int decade))
                 return year.Value >= decade && year.Value <= decade + 9;
             return true;
+        }
+
+        /// <summary>Parental (South African) rating filter: A / PG / 7 / 13 / 16 / 18 / Unrated.</summary>
+        public static bool PgMatches(string? pg, string? filter)
+        {
+            if (string.IsNullOrWhiteSpace(filter) ||
+                string.Equals(filter, "Any parental rating", StringComparison.OrdinalIgnoreCase))
+                return true;
+            string value = (pg ?? string.Empty).Trim();
+            if (string.Equals(filter.Trim(), "Unrated", StringComparison.OrdinalIgnoreCase))
+                return value.Length == 0
+                    || string.Equals(value, "NR", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(value, "Unrated", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(value, "Not Rated", StringComparison.OrdinalIgnoreCase);
+            return string.Equals(value, filter.Trim(), StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>Runtime buckets (movie length, or per-episode length for series).</summary>
+        public static bool RuntimeMatches(int? runtimeMinutes, string? filter)
+        {
+            if (string.IsNullOrWhiteSpace(filter) ||
+                string.Equals(filter, "Any length", StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (!runtimeMinutes.HasValue || runtimeMinutes.Value <= 0) return false;
+            int minutes = runtimeMinutes.Value;
+            if (filter.StartsWith("Under 90", StringComparison.OrdinalIgnoreCase)) return minutes < 90;
+            if (filter.StartsWith("90", StringComparison.OrdinalIgnoreCase)) return minutes >= 90 && minutes < 120;
+            if (filter.StartsWith("120", StringComparison.OrdinalIgnoreCase)) return minutes >= 120 && minutes < 180;
+            if (filter.StartsWith("180", StringComparison.OrdinalIgnoreCase)) return minutes >= 180;
+            return true;
+        }
+
+        public static bool CastMatches(IEnumerable<CastMember>? cast, string? query)
+        {
+            if (string.IsNullOrWhiteSpace(query)) return true;
+            if (cast == null) return false;
+            string rawQuery = query.Trim();
+            string normalizedQuery = RecommendationService.NormalizePersonName(rawQuery);
+            foreach (var person in cast)
+            {
+                if (person == null || string.IsNullOrWhiteSpace(person.Name)) continue;
+                if (person.Name.IndexOf(rawQuery, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                string normalized = RecommendationService.NormalizePersonName(person.Name);
+                if (normalizedQuery.Length > 0 && normalized.Length > 0 &&
+                    normalized.Contains(normalizedQuery, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool PgQueryMatches(string? pg, string query)
+        {
+            string value = (pg ?? string.Empty).Trim();
+            if (string.Equals(query, "unrated", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(query, "not rated", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(query, "nr", StringComparison.OrdinalIgnoreCase))
+                return value.Length == 0
+                    || string.Equals(value, "NR", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(value, "Unrated", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(value, "Not Rated", StringComparison.OrdinalIgnoreCase);
+            return value.Length > 0 && string.Equals(value, query, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Search across useful fields. Default "Everything" matches title,
+        /// cast, genres, parental rating, keywords, language, resolution tag
+        /// and exact year; a SearchField scope narrows it to one of those
+        /// (Cast, PG rating, ...) so results stay predictable.
+        /// </summary>
+        public static bool MatchesSearch(LibraryTitle? title, string? query, string? searchField = "Everything")
+        {
+            if (title == null) return false;
+            if (string.IsNullOrWhiteSpace(query)) return true;
+            string q = query.Trim();
+            string field = string.IsNullOrWhiteSpace(searchField) ? "Everything" : searchField.Trim();
+            bool everything = string.Equals(field, "Everything", StringComparison.OrdinalIgnoreCase);
+
+            bool Contains(string? text) =>
+                !string.IsNullOrWhiteSpace(text) && text.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0;
+
+            if (everything || string.Equals(field, "Title", StringComparison.OrdinalIgnoreCase))
+            {
+                if (Contains(title.DisplayTitle) || Contains(title.ParsedTitle) || Contains(title.FolderTitle))
+                    return true;
+            }
+            if (everything || string.Equals(field, "Cast", StringComparison.OrdinalIgnoreCase))
+            {
+                if (CastMatches(title.Cast, q)) return true;
+            }
+            if (everything || string.Equals(field, "Genre", StringComparison.OrdinalIgnoreCase))
+            {
+                if (title.Genres != null && title.Genres.Any(g => Contains(g))) return true;
+            }
+            if (everything || string.Equals(field, "PG rating", StringComparison.OrdinalIgnoreCase))
+            {
+                if (PgQueryMatches(title.Pg, q)) return true;
+            }
+            if (everything || string.Equals(field, "Keywords", StringComparison.OrdinalIgnoreCase))
+            {
+                if (title.Keywords != null && title.Keywords.Any(k => Contains(k))) return true;
+            }
+            if (everything)
+            {
+                if (Contains(title.LanguageName) || Contains(title.OriginalLanguage)) return true;
+                if (Contains(title.ResolutionLabel)) return true;
+                if (title.Year.HasValue && string.Equals(title.Year.Value.ToString(), q, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
         }
 
         // TMDb splits genres differently per media type: movies get separate
@@ -239,13 +367,34 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                 query = query.Where(t => string.Equals(t.LanguageName, langSel, StringComparison.OrdinalIgnoreCase));
             }
 
+            if (!string.IsNullOrWhiteSpace(PgFilter) &&
+                !string.Equals(PgFilter, "Any parental rating", StringComparison.OrdinalIgnoreCase))
+            {
+                string pgSel = PgFilter;
+                query = query.Where(t => PgMatches(t.Pg, pgSel));
+            }
+
+            if (!string.IsNullOrWhiteSpace(CastFilter))
+            {
+                string castSel = CastFilter;
+                query = query.Where(t => CastMatches(t.Cast, castSel));
+            }
+
+            if (!string.IsNullOrWhiteSpace(RuntimeFilter) &&
+                !string.Equals(RuntimeFilter, "Any length", StringComparison.OrdinalIgnoreCase))
+            {
+                string runtimeSel = RuntimeFilter;
+                query = query.Where(t => RuntimeMatches(t.RuntimeMinutes, runtimeSel));
+            }
+
+            if (FourKOnly)
+                query = query.Where(t => t.Has4K);
+
             if (!string.IsNullOrWhiteSpace(SearchText))
             {
                 string needle = SearchText.Trim();
-                query = query.Where(t =>
-                    t.DisplayTitle.Contains(needle, StringComparison.OrdinalIgnoreCase) ||
-                    t.ParsedTitle.Contains(needle, StringComparison.OrdinalIgnoreCase) ||
-                    t.FolderTitle.Contains(needle, StringComparison.OrdinalIgnoreCase));
+                string field = SearchField;
+                query = query.Where(t => MatchesSearch(t, needle, field));
             }
 
             query = SortMode switch

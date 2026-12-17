@@ -53,10 +53,12 @@ ShowStasher.Viewer/
     WatchLaterItem.cs           Watch Later entry + key scheme + resolver to titles
     ParsedMediaInfo.cs          verbatim copy of organiser model (parser input/output)
     LibraryTitle.cs             one on-disk title (movie folder or series folder) + metadata
-    CastMember.cs               name / character / profile-image URL
+    CastMember.cs               name / character / profile-image URL / TMDb person id
     EpisodeFile.cs              one media file on disk (+ optional TMDb episode title)
     TmdbCandidate.cs            search/trending hit before it is matched to a folder
     TmdbDetail.cs               full TMDb detail (backdrop, genres, trailer, cast, similar…)
+    WatchProviderInfo.cs        TMDb /watch/providers region entry (flatrate/free/ads/rent/buy)
+    HotFeed.cs                  What's Hot snapshot + section models (cached in ApiCache)
   Helpers/
     FilenameParser.cs           COPIED from ShowStasher/Helpers (namespace changed only)
     TitleNormalizer.cs          NEW: shared NormalizeTitleKey + title variants (extracted
@@ -76,7 +78,7 @@ ShowStasher.Viewer/
     ViewerDbService.cs          NEW: shared SQLite DB `ShowStasher.db` (see §4);
                                 settings, legacy cache reads, MetadataMatches,
                                 folder-exact ViewerMetadataMatches, detail cache,
-                                library index, playback history
+                                library index, playback history, ApiCache
     TmdbClient.cs               NEW refactor of TMDbService: NO UI prompting. Scores
                                 candidates by exact title > year ± > format hint
                                 (animated/live-action via TMDb genre_ids) > popularity;
@@ -85,23 +87,34 @@ ShowStasher.Viewer/
                                 by a same-name sibling folder. Request circuit breaker
                                 (5 consecutive failures -> 20s open) and IsOffline;
                                 append_to_response details (videos,credits,similar,
-                                recommendations,certification), trending endpoints,
-                                SA age-rating conversion (kept)
+                                recommendations,certification,keywords), trending,
+                                discover filters, person combined credits and
+                                /watch/providers (ZA region) endpoints; SA age-rating
+                                conversion (kept). ParseCandidate also reads backdrop_path.
     PosterCacheService.cs       NEW: physically caches poster/backdrop/profile images
                                 under %APPDATA%\ShowStasher\images\ (matched titles:
                                 poster_{movie|tv}_{tmdbId}.jpg;
-                                unmatched: poster_key_{IdentityKey}.jpg; legacy
-                                key_{LookupKey} files still served read-only).
-                                Cached files are served with NO network/URL needed;
-                                prefetch API warms all files before the loading screen
-                                closes; circuit breaker (6 failures -> 20s open);
-                                corrupt files deleted/re-fetched once
+                                backdrop_{movie|tv}_{tmdbId}.jpg; unmatched:
+                                poster_key_{IdentityKey}.jpg + backdrop_key_…jpg;
+                                legacy key_{LookupKey} files still served read-only;
+                                bare TMDb candidates share poster_{mediaType}_{id}.jpg
+                                and backdrop_{mediaType}_{id}.jpg). Cached files are
+                                served with NO network/URL needed; prefetch API warms
+                                all files before the loading screen closes; circuit
+                                breaker (6 failures -> 20s open); corrupt files
+                                deleted/re-fetched once
     RecommendationService.cs    NEW: trending + for-you rows. RULE: a recommendation is
                                 only returned if it resolves to a LibraryTitle on disk
                                 (TmdbId first, then title+year+format; type-strict).
                                 Same-name/year animated-vs-live-action twins resolve via
                                 format; if format cannot separate them the candidate is
-                                dropped (never guessed).
+                                dropped (never guessed). Also owns cast matching
+                                (TMDb person id wins; normalised name fallback for
+                                legacy name-only rows), person credits merge, cached
+                                watch providers and the 6h cached What's Hot snapshot.
+    HotFeedService.cs           NEW: builds the What's Hot snapshot from TMDb trending
+                                (week) + popular movie/TV + anime rails (hot, airing,
+                                top rated via discover genre 16 + original_language ja)
     PlaybackService.cs          NEW: Process.Start(UseShellExecute) = default player;
                                 records playback history
   Behaviors/
@@ -114,29 +127,42 @@ ShowStasher.Viewer/
   Assets/Images/app.ico         Viewer variant icon (navy tile + play badge), multi-size
   Assets/Images/viewer-logo.png matching header logo (256px PNG)
   MVVM/ViewModels/
-    MainViewModel.cs            shell: navigation (Home/Movies/TV/WatchLater/Detail with
-                                a back-stack), search, scan+enrich orchestration,
-                                status/progress, settings persistence. Startup
-                                (loading screen) awaits: scan -> enrichment ->
-                                image prefetch -> Home + WatchLater + Browse posters
-                                (see §6 Loading screen)
+    MainViewModel.cs            shell: navigation (Home/Movies/TV/What's Hot/WatchLater/
+                                Detail/Person with a back-stack), search, scan+enrich
+                                orchestration, status/progress, settings persistence.
+                                Startup (loading screen) awaits: scan -> enrichment ->
+                                image prefetch -> Home + WatchLater + What's Hot +
+                                Browse posters (see §6 Loading screen)
     HomeViewModel.cs            hero + rows (Trending owned / Trending not-owned /
                                 Recommended / Recently added / Continue watching /
                                 Top rated / genre rails); RefreshAsync populates local
                                 rows even offline, skips TMDb calls when offline, and
                                 awaits every visible image (rail posters, discovery
                                 posters, hero backdrop) before returning
-    BrowseViewModel.cs          filter (type/genre/search/sort) + paging (96/page)
-    DetailViewModel.cs          selected title: backdrop, synopsis, cast, trailer key,
-                                seasons/episodes, "More like this" (owned only), Play,
-                                Watch Later toggle
+    BrowseViewModel.cs          filter (type/genre/search/rating/decade/language/parental
+                                rating/cast/runtime/anime/4K/hide-watched/matched) +
+                                search-field scope + paging (96/page)
+    DetailViewModel.cs          selected title: backdrop, synopsis, clickable cast
+                                (opens Person), trailer key, seasons/episodes,
+                                "More like this" (owned only), Where to watch (ZA),
+                                Play, Watch Later toggle
     WatchLaterViewModel.cs      Watch Later page (resolved via WatchLaterResolver)
+    PersonViewModel.cs          NEW: cast/person page — owned titles featuring the
+                                person (local cast matches merged with TMDb credits)
+    WhatsHotViewModel.cs        NEW: online What's Hot page — tabs All/Movies/TV
+                                Series/Anime, hero + provider line, owned rail, cached
+                                snapshot rails; owned hits open Detail, not-owned open
+                                candidate preview
   MVVM/Views/
-    MainWindow.xaml(.cs)        top bar (logo SEARCH nav Settings) + ContentControl
+    MainWindow.xaml(.cs)        top bar (logo SEARCH nav incl. What's Hot Settings) +
+                                ContentControl + data templates for all pages
     HomeView.xaml               hero banner + horizontal poster rails (auto-scrolling)
     BrowseView.xaml             filter bar + WrapPanel card grid + "Load more"
-    DetailView.xaml             backdrop hero, meta, cast row, trailer (default browser),
-                                episode list, more-like-this rail (auto-scrolling)
+    DetailView.xaml             backdrop hero, meta, cast row (buttons), where-to-watch
+                                block, trailer (default browser), episode list,
+                                more-like-this rail (auto-scrolling)
+    PersonView.xaml(.cs)        header with profile image/back button + owned title grid
+    WhatsHotView.xaml(.cs)      header/tabs + hero backdrop + provider line + rails
     SettingsWindow.xaml(.cs)    Movies/TV roots, TMDb key, Rescan
     MatchPickerWindow.xaml(.cs) manual TMDb match fallback (search -> pick candidate)
   Converters/BoolToVisibilityConverter.cs
@@ -202,6 +228,12 @@ WatchLater(Key PK, FolderPath, TmdbId, MediaType, Title, Year, Type, PosterUrl, 
   -- Key is "path:<folder>" for library titles, "tmdb:<movie|tv>:<id>" for candidates
 WatchedHistory(FilePath PK, FolderPath, TmdbId, MediaType, Title, Type, Season, Episode,
   FinishedAt, DurationSeconds, WatchedSeconds)  -- MPC-HC finished-watch records
+ApiCache(Key PK, Json TEXT, FetchedAt TEXT)
+  -- Viewer API response cache (Newtonsoft JSON, UTC ISO "o" timestamps):
+  --   person:{tmdbPersonId}                 combined credits, 7-day TTL
+  --   watch:{movie|tv}:{tmdbId}:{REGION}    watch providers, 7-day TTL (REGION default ZA)
+  --   hot:feed:v1:za                        What's Hot snapshot, 6-hour TTL
+  -- Offline/failure returns any stale cached entry; upsert ON CONFLICT(Key).
 ```
 
 Viewer `Settings` keys: `ViewerMoviesPath` (default `E:\Movies`),
@@ -214,12 +246,13 @@ unmatched title → `poster_key_{Sanitize(IdentityKey)}.jpg` / `backdrop_key_…
 (year/format discrimination means same-name unmatched twins no longer collide);
 pre-upgrade unmatched files named `poster_key_{Sanitize(LookupKey)}.jpg` are still
 served read-only when the new file is missing; cast → `person_{tmdbPersonId}.jpg`;
-bare TMDb candidates share `poster_{mediaType}_{id}.jpg`. `GetPosterImageAsync` /
-`GetBackdropImageAsync` / `GetCandidatePosterImageAsync` check the disk FIRST and
-decode from disk with no URL and no network, so cached artwork renders with no
-internet. Missing/uncached files show the shared placeholder
-(`Assets/Images/placeholder.png`). Corrupt cached files are deleted and re-fetched
-once when online.
+bare TMDb candidates share `poster_{mediaType}_{id}.jpg` and
+`backdrop_{mediaType}_{id}.jpg` (What's Hot cards/hero). `GetPosterImageAsync` /
+`GetBackdropImageAsync` / `GetCandidatePosterImageAsync` /
+`GetCandidateBackdropImageAsync` check the disk FIRST and decode from disk with
+no URL and no network, so cached artwork renders with no internet. Missing/uncached
+files show the shared placeholder (`Assets/Images/placeholder.png`). Corrupt cached
+files are deleted and re-fetched once when online.
 
 ## 5. Matching & enrichment pipeline (important invariants)
 
@@ -267,14 +300,35 @@ once when online.
    to nothing (ambiguous — never guessed the wrong folder). "For you" seeds are now
    top-rated overall **plus** top-rated titles from the
    user's two most frequent primary genres (capped at 10). "More like this" layers
-   TMDb recommendations → keyword neighbours → shared-cast neighbours (owned, same
-   media type, ≤18). Home also has genre-affinity rails ("Because you like X") for
-   the top-3 primary genres with ≥8 rated titles. Trending is the one exception: `GetTrendingSplitAsync` splits a single
+   TMDb recommendations (≤12) → owned **cast-sharing** neighbours across both movies
+   and series (TMDb person id wins; distinct known ids never match by name; normalised
+   name fallback for legacy name-only rows; most shared cast then rating) → keyword
+   neighbours (same media type), excluded self, de-duplicated by folder, capped at 18.
+   The Detail cast row is clickable: clicking a person opens the **Person page**
+   (`GetOwnedTitlesForPersonAsync`), which merges local top-billed cast matches
+   (`GetTitlesFeaturing`, works offline) with TMDb `/person/{id}/combined_credits`
+   intersected with the library (owned only), newest first — so owned titles where
+   the person was credited lower in the cast are included too. Home also has
+   genre-affinity rails ("Because you like X") for the top-3 primary genres with ≥8
+   rated titles. Trending is the one exception: `GetTrendingSplitAsync` splits a single
    trending fetch into the owned rail **and** a separate "Trending — not in your
    library" discovery rail (`FilterNotOwned`). Not-owned cards (dimmed, "NOT ON DISK"
    badge) open an ephemeral `LibraryTitle` with `IsOnDisk=false`: full detail fetch
    (backdrop/poster/synopsis/genres/cast/trailer) works, but Play / Open folder /
    Episodes are hidden and an amber "NOT IN YOUR LIBRARY" banner is shown.
+5. **What's Hot — explicit online-discovery exception**: the dedicated full-page
+   "What's Hot" view is TMDb-powered discovery (trending week, hot anime, airing
+   anime, top-rated anime, popular movies, popular TV; anime = Animation genre 16 +
+   original language `ja`, merged/deduped by media type+id, popularity-sorted).
+   Unlike every owned-only recommendation rail it deliberately shows not-owned hits:
+   each hit is resolved against the library via `ResolveCandidates`, badged
+   "IN LIBRARY" when owned (opens the local detail page) or opens a metadata-only
+   preview when not owned. `HotFeedService` snapshot is cached in `ApiCache`
+   (`hot:feed:v1:za`, 6h); offline/failure serves the stale snapshot when present,
+   else a clear empty state (never blocks startup). Watch providers for the detail
+   page and What's Hot hero come from TMDb `/watch/providers` (JustWatch data,
+   region ZA) cached 7 days with stale fallback; the provider line summarises
+   Stream/Free/Rent/Buy and links to the JustWatch/TMDb watch page.
 
 ## 6. UI notes
 
@@ -287,15 +341,18 @@ once when online.
   borderless window, 50px header with `top-image.png` icon + min/max/close
   `TitleBarButton`s, 35px footer. No light mode in Viewer (organiser keeps its own).
 - **Navigation history**: `MainViewModel` keeps a back-stack of
-  `(view, SelectedNav, detail title, scroll offset)` entries. Every transition
-  (`GoHome/GoMovies/GoTv/GoWatchLater`, search-to-Browse, `OpenTitle/OpenCandidate`
-  — including detail→detail via "More like this") pushes the current entry first;
-  the detail page's Back button pops it via `GoBackCommand` (falling back to Home
-  only when the stack is empty). Home/Browse/WatchLater views restore their
-  `ScrollOffset` on `ScrollChanged` (suspended while a restore is pending) and a
-  `PendingScrollOffset` set by GoBack — including for Detail titles via
-  `LoadAsync(restoreOffset:)` — which each view retries on `LayoutUpdated` until
+  `(view, SelectedNav, detail title, person, scroll offset)` entries. Every transition
+  (`GoHome/GoMovies/GoTv/GoWhatsHot/GoWatchLater`, search-to-Browse,
+  `OpenTitle/OpenCandidate/OpenPerson` — including detail→detail via "More like this",
+  detail→Person cast clicks, and Person→owned title) pushes the current entry first;
+  the detail/person page's Back button pops it via `GoBackCommand` (falling back to
+  Home only when the stack is empty). Home/Browse/WatchLater/What's Hot views restore
+  their `ScrollOffset` on `ScrollChanged` (suspended while a restore is pending) and a
+  `PendingScrollOffset` set by GoBack — including for Detail titles and Person pages
+  via `LoadAsync(restoreOffset:)` — which each view retries on `LayoutUpdated` until
   reachable, since content (posters/episodes) grows asynchronously after load.
+  `NavEntry` carries the `CastMember` identity so Back from an owned title opened on
+  the Person page restores that same person's page and scroll position.
 - **Loading screen**: full-window overlay (viewer logo, wordmark, MahApps
   `ProgressRing`, live `StatusText`, `ProgressValue` bar, paths subtitle) shown while
   `MainViewModel.IsLoading`. `InitializeAsync` prepares EVERYTHING before dismissing it:
@@ -303,14 +360,16 @@ once when online.
   (3) full online enrichment/match (skipped fast when offline/no API key; circuit
   breakers abort early if the network dies), (4) `PosterCacheService.PrefetchImagesAsync`
   to physically cache every poster + backdrop JPG (stat-only when offline),
-  (5) `Home.RefreshAsync()` which builds all rails and awaits rail posters, discovery
-  candidate posters and the hero backdrop, (6) `WatchLater.RefreshAsync()` and
-  `Browse.Items` posters awaited. Only then is `IsLoading=false` (and the footer shows
+  (5) `Home.RefreshAsync()`, `WatchLater.RefreshAsync()` and
+  `WhatsHot.RefreshAsync()` run in parallel (Home builds all rails and awaits rail
+  posters, discovery candidate posters and the hero backdrop; What's Hot builds from
+  the cached/online snapshot and awaits card/hero artwork), then `Browse.Items`
+  posters are awaited. Only then is `IsLoading=false` (and the footer shows
   "Ready — …"), so Home appears fully painted and navigation does not wait on art.
   Poster/hero images are loaded from the disk cache on warm starts.
 - **Auto-scrolling rails**: `Behaviors/AutoScrollBehavior.cs` attached via
-  `beh:AutoScrollBehavior.Enabled="True"` on every Home `PosterRail` and the Detail
-  "More like this" rail. A 16ms `DispatcherTimer` drifts the rail's internal
+  `beh:AutoScrollBehavior.Enabled="True"` on every Home `PosterRail`, the Detail
+  "More like this" rail, and the What's Hot owned/section rails. A 16ms `DispatcherTimer` drifts the rail's internal
   `ScrollViewer` ~34 px/s while it overflows, pauses when the pointer/focus is over the
   rail (`IsMouseOver`/`IsKeyboardFocusWithin`), after manual click/wheel/key input, at
   both edges (ping-pong: glides back instead of jumping), and when hidden/unloaded.
@@ -358,14 +417,52 @@ once when online.
   matching aliases TMDb's split vocabulary (`BrowseViewModel.GenreMatches`): movies use
   "Fantasy"/"Science Fiction", series use combined "Sci-Fi & Fantasy" — each matches
   the other direction. `RefreshGenres` reapplies filters after enrichment so newly
-  matched titles appear under the active genre without re-touching it. Further
-  filters: minimum rating (50/60/70/80%+), decade (`YearMatches`), original language
+  matched titles appear under the active genre without re-touching it. Filters:
+  type, genre, minimum rating (50/60/70/80%+), decade (`YearMatches`), original language
   (distinct `LanguageName` values from TMDb `original_language`), sort by Popularity,
-  and **Anime only** (`LibraryTitle.IsAnime` = Animation genre + Japanese
-  language/origin country — western animation excluded). Enrichment starts right
+  **Anime only** (`LibraryTitle.IsAnime` = Animation genre + Japanese language/origin —
+  western animation excluded), **PG rating** (`PgMatches`: Any/A/PG/7/13/16/18/Unrated),
+  **Cast** textbox (`CastMatches`, characters/diacritics trimmed via normalised names),
+  **Length** (`RuntimeMatches`: Under 90 / 90–119 / 120–179 / 180+ min; movie runtime or
+  per-episode length for series), **4K only** (`Has4K`), **Hide watched**, and
+  **Matched only**. The header search is scoped by "Search in"
+  (`Everything/Title/Cast/Genre/PG rating/Keywords`); `MatchesSearch` in Everything
+  searches title, cast, genres, parental rating, keywords, language, resolution tag
+  ("4K"/"1080p"…) and exact year, while a scope restricts to that field.
+  **Clear** resets every filter including search scope. Enrichment starts right
   after the instant index paint (not after the rescan), refreshes filter options
   every 50 titles, and applies results to the *current* post-scan title objects
   (`CurrentFor` by folder path) so filters fill in live during the first run.
+- **Cast/Person page**: the Detail cast row is a horizontal ListBox of buttons
+  (`OpenPersonCommand` → `MainViewModel.OpenPerson`). `PersonView` shows a dark header
+  with circular profile image/name/subtitle/Back, then a wrapping owned-title grid
+  (`PosterCardTemplate`) or an empty-state card. `PersonViewModel.LoadAsync` paints
+  local top-billed cast matches immediately (offline-safe) then merges
+  `GetOwnedTitlesForPersonAsync` (TMDb combined credits intersected with the library)
+  and re-requests posters; searches work for movies AND series and open normal Detail.
+- **Where to watch (ZA)**: `DetailView` adds a "Where to watch — South Africa" block
+  with the provider summary (`Stream: … • Free: … • Rent: … • Buy: …` from JustWatch
+  data via TMDb `/watch/providers`, region `ZA`) and a "JustWatch ↗" button opening
+  the TMDb/JustWatch link in the default browser via `PlaybackService.OpenUrl`. When
+  TMDb returns a ZA entry but no providers, a fallback sentence points to JustWatch;
+  with no entry the block stays hidden. Providers are cached 7 days in `ApiCache` with
+  stale fallback; details are reset at the start of every title load.
+- **What's Hot page**: header nav button "What's Hot" (active underline) opens the
+  dedicated full page (`WhatsHotView`). Header shows title + "ONLINE TRENDS" badge,
+  last-updated/offline status, Refresh button and tab chips All / Movies / TV Series /
+  Anime. Content: error/empty card (offline with no cached snapshot), a hero with
+  backdrop (cached `backdrop_{mediaType}_{id}.jpg`), type/owned/rating badges, meta,
+  provider line, synopsis and action button ("Open in your library" vs preview),
+  then "Hot in your library" owned rail (resolved against local library) and the
+  filtered section rails (Trending this week, Hot anime, Airing anime now, Top rated
+  anime, Popular movies right now, Popular TV right now). Tabs filter the cached
+  snapshot without refetching; ownership badges recompute on library changes/rescan
+  via `NotifyLibraryChanged`. Owned cards use `OpenCard` → `OpenTitle`, not-owned use
+  `OpenCandidate` (preview Detail); `WhatsHotViewModel` loads candidate posters and
+  hero backdrop through `PosterCacheService`. Rails auto-scroll; wheel over a rail is
+  redirected to the page scroller like Home/Detail; `GoBack` restores scroll offset.
+  Refresh (force) refetches TMDb and updates the 6h `ApiCache` snapshot; offline falls
+  back to stale cache/empty state.
 - Mouse wheel over a horizontal rail (Home/Detail) is redirected to the page
   scroller (`PreviewMouseWheel` in HomeView/DetailView code-behind) — otherwise the
   rail's internal ScrollViewer swallows ticks and the page won't scroll. Rails use
@@ -468,12 +565,37 @@ once when online.
       and Detail "More like this", with hover/interaction pause and edge ping-pong.
 - [x] Loading overlay now shows `StatusText`, a `ProgressValue` bar and real library
       paths; loading dismisses only after scan + enrichment + image prefetch + Home/
-      WatchLater/Browse posters are ready.
+      WatchLater/What's Hot/Browse posters are ready.
 - [x] Tests expanded: `LibraryIdentityTests`, `TmdbClientTests` (scoring, year/format/
       sibling exclusion, season tie-break, circuit breaker/offline), `PosterCacheServiceTests`
       (offline serving, prefetch, idempotence, identity paths, circuit breaker, legacy
       cache), RecommendationService twin tests, scanner format-hint test. Full suite:
       187 tests pass (128 Viewer + 59 organiser).
+- [x] Cast click + Person page: owned cast matches (movies and series, id-first with
+      normalised-name fallback; distinct known ids cannot name-collide) merged with
+      TMDb combined credits intersected with the library; local matches paint
+      immediately/offline, remote merge adds lower-billed credits; owned-only.
+      "More like this" now layers TMDb recommendations (≤12) → cast-sharing owned
+      titles across movies/series → same-type keyword neighbours, deduped, max 18
+      (duplicate cast hits no longer stop the cast layer). Detail adds a
+      "Where to watch — South Africa" block (TMDb `/watch/providers`, JustWatch link,
+      7-day `ApiCache`, stale fallback).
+- [x] Browse search/filters expanded: header search scope (Everything/Title/Cast/Genre/
+      PG rating/Keywords; Everything also matches language/resolution/exact year),
+      parental-rating dropdown, cast textbox, runtime buckets, 4K-only checkbox, Clear
+      resets all including scope. All pure matching helpers unit-tested.
+- [x] "What's Hot" dedicated page + nav (All/Movies/TV Series/Anime tabs): online
+      trending/popular/anime rails from TMDb discover with anime = Animation + `ja`,
+      merged/deduped; cached snapshot in `ApiCache` (6h, stale fallback offline, clear
+      empty state when none); tabs filter locally; card artwork/cache shared; owned
+      hits badge IN LIBRARY and open local Detail, not-owned open preview; hero
+      backdrop + provider line; ownership recomputed on library changes; back-stack
+      preserves scroll offset. New `DiscoveryApiTests` cover discover, person credits,
+      watch providers, What's Hot service/merge/anime, owned-candidate resolve and
+      person merge; `FilterExpansionTests` cover cast features, search scopes,
+      PG/runtime filters. Full suite: 228 tests pass (169 Viewer + 59 organiser).
+- [ ] Real-library UI smoke of Person/What's Hot/pages still recommended before
+      release (unit/build verified only so far).
 - [ ] First-run enrichment/prefetch of ~1,500 titles happens behind the loading screen
       now, so a cold first run takes as long as it takes to match + download posters and
       backdrops; warm runs stat the disk cache and skip the network. If offline, the

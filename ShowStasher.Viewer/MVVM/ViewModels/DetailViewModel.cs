@@ -46,6 +46,14 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
         [ObservableProperty] private string _diskPathText = string.Empty;
         [ObservableProperty] private bool _isInWatchLater;
         [ObservableProperty] private double _scrollOffset;
+        [ObservableProperty] private string _whereToWatchText = string.Empty;
+        [ObservableProperty] private string _watchProvidersLink = string.Empty;
+
+        public bool HasWhereToWatch => !string.IsNullOrWhiteSpace(WhereToWatchText);
+        public bool HasWatchLink => !string.IsNullOrWhiteSpace(WatchProvidersLink);
+
+        partial void OnWhereToWatchTextChanged(string value) => OnPropertyChanged(nameof(HasWhereToWatch));
+        partial void OnWatchProvidersLinkChanged(string value) => OnPropertyChanged(nameof(HasWatchLink));
 
         public double PendingScrollOffset { get; set; }
 
@@ -93,6 +101,19 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
 
         [RelayCommand]
         private void OpenTitle(LibraryTitle? title) => _owner.OpenTitle(title);
+
+        [RelayCommand]
+        private void OpenPerson(CastItemViewModel? item)
+        {
+            if (item?.Member != null) _owner.OpenPerson(item.Member);
+        }
+
+        [RelayCommand]
+        private void OpenWatchLink()
+        {
+            if (string.IsNullOrWhiteSpace(WatchProvidersLink)) return;
+            PlaybackService.OpenUrl(WatchProvidersLink, (m, _) => _owner.StatusText = m);
+        }
 
         [RelayCommand]
         private void Back() => _owner.GoBackCommand.Execute(null);
@@ -271,6 +292,8 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
             Title = title;
             ScrollOffset = 0;
             PendingScrollOffset = restoreOffset;
+            WhereToWatchText = string.Empty;
+            WatchProvidersLink = string.Empty;
 
             try
             {
@@ -366,6 +389,36 @@ namespace ShowStasher.Viewer.MVVM.ViewModels
                 {
                     MoreLikeThis.Clear();
                     OnPropertyChanged(nameof(HasMoreLikeThis));
+                });
+            }
+
+            // Where to watch in South Africa (TMDb /watch/providers, JustWatch data).
+            if (title.TmdbId.HasValue)
+            {
+                WatchProviderInfo? info = null;
+                try
+                {
+                    info = await _owner.Recommendations.GetWatchProvidersCachedOrFetchAsync(
+                        title.TmdbMediaType, title.TmdbId.Value, RecommendationService.WatchRegion, ct);
+                }
+                catch (OperationCanceledException) { throw; }
+                catch { info = null; }
+
+                if (ct.IsCancellationRequested) return;
+                await Application.Current.Dispatcher.InvokeAsync(() =>
+                {
+                    if (!ReferenceEquals(_title, title)) return;
+                    if (info == null)
+                    {
+                        WhereToWatchText = string.Empty;
+                        WatchProvidersLink = string.Empty;
+                        return;
+                    }
+                    string summary = info.SummaryText;
+                    WhereToWatchText = summary.Length > 0
+                        ? summary
+                        : "No streaming services listed for South Africa — check JustWatch for availability.";
+                    WatchProvidersLink = info.Link ?? string.Empty;
                 });
             }
 

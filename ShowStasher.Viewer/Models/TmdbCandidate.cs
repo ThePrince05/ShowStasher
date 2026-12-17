@@ -10,6 +10,7 @@ namespace ShowStasher.Viewer.Models
         public string Title { get; set; } = string.Empty;
         public int? Year { get; set; }
         public string? PosterPath { get; set; }
+        public string? BackdropPath { get; set; }
         public string Overview { get; set; } = string.Empty;
         public double VoteAverage { get; set; }
         public double Popularity { get; set; }
@@ -26,6 +27,9 @@ namespace ShowStasher.Viewer.Models
 
         public string PosterUrl =>
             string.IsNullOrWhiteSpace(PosterPath) ? string.Empty : $"https://image.tmdb.org/t/p/w185{PosterPath}";
+
+        public string BackdropUrl =>
+            string.IsNullOrWhiteSpace(BackdropPath) ? string.Empty : $"https://image.tmdb.org/t/p/w780{BackdropPath}";
 
         public string DisplayTitle => Year.HasValue ? $"{Title.Trim()} ({Year})" : Title.Trim();
         public string TypeLabel => MediaType == "tv" ? "TV Series" : "Movie";
